@@ -1,0 +1,1265 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5062691..8bdbdd9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -16,7 +16,11 @@ endif()
+ set(PSX_RECOMP_UI ON CACHE BOOL "Build the recomp-ui launcher" FORCE)
+ include("${PSXRECOMP_ROOT}/runtime/runtime.cmake")
+ 
++# PGXP: lets the PGXP mod follow vertices from the projection to the draw
++# packet. The game copies them through scratchpad memory, so without it no
++# polygon is recognised and walls and floors keep warping.
+ psxrecomp_add_game_runtime(psx-runtime
++    PGXP
+     WINDOW_TITLE "Harry Potter and the Sorcerer's Stone Recompiled"
+     APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/psxrecomp.ico"
+     LAUNCHER_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga"
+@@ -25,9 +29,17 @@ psxrecomp_add_game_runtime(psx-runtime
+     MAX_PLAYERS 1
+     GEN_MARKER "generated/SLUS_014.15_dispatch.c"
+     GEN_FULL_GLOB "generated/SLUS_014.15_full_*.c"
+-    PRELOADED_MODS_DIR "NONE"
++    PRELOADED_MODS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded"
+ )
+ 
++target_sources(psx-runtime PRIVATE
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_widescreen.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_steady_rate.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_right_stick.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_hd_textures.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_button_prompts.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_achievements.c")
++
+ # Phase 6: the boot EXE and guest-loaded US.GAM coexist as independent static
+ # providers. Generated retail-derived C remains ignored. Reconfigure after
+ # generating US.GAM with --runtime-code-segment kuseg.
+diff --git a/game.toml b/game.toml
+index fcf912c..5e25775 100644
+--- a/game.toml
++++ b/game.toml
+@@ -35,6 +35,9 @@ known_crc32 = [
+ seeds = "seeds/hp1-boot-jal.txt"
+ out_dir = "generated"
+ strict = true
++# Hooks for src/hp1_right_stick.c: script run, bitwise AND, turn left, turn
++# right, view globals.
++mod_function_entry_funcs = ["0x00036EBC", "0x00055ECC", "0x0003EE7C", "0x0003EEA8", "0x000240D4"]
+ 
+ [runtime]
+ window_title = "Harry Potter and the Sorcerer's Stone Recompiled"
+@@ -43,6 +46,11 @@ overlay_cache = true
+ 
+ [video]
+ renderer = "opengl"
++internal_resolution = "4k"
++# The depth test (OpenGL) needs pgxp_cpu_mode, not the PGXP mod.
++pgxp_cpu_mode = true        # the game rebuilds vertices with integer math
++depth_test = true           # nearer surfaces cover farther ones per pixel
++blur_blends_all = true      # dust specks fade in the cutscene blur, not smear into lines
+ aspect_ratio = "4:3"
+ 
+ [controller]
+@@ -58,3 +66,99 @@ deadzone = 6553
+ require_cue = true
+ required_tracks = 1
+ required_disc_fp = "74c2928a408b298e9b19579da5f0e3a091daeda52e929178db412148724e9b1f"
++
++# 16:9 (mods/preloaded/packages/hp1.enhancement.widescreen). The game draws a
++# 512-pixel-wide picture and rejects polygons whose vertices all lie left of 0
++# or right of 511; these are those tests. Everything here is the original
++# behaviour at 4:3.
++[widescreen]
++gte_game_mode = true
++menu_state_addr = "0x00079434"   # 1 while the title/save menus are up: keep them 4:3
++menu_state_value = "0x1"
++nw_large_polys = true     # floors and walls right beside the camera
++nw_flat_bars = true       # cutscene bars reach the wide edges
++nw_hud_quad_edge = 64     # the health bolt sits in the wide corner
++
++[widescreen.cull]
++clip_edge_width = 512
++outcode_sites = [
++  "0x0001B3E0", "0x0001B3E4",   # 3x3x3 bounding-box visibility test
++  "0x0001FD90",                 # single projected quad
++  "0x000464B8", "0x000464BC", "0x00046518", "0x0004651C", "0x00046578", "0x0004657C",
++  "0x000507C4",                 # particles / sprites
++  "0x00056480", "0x00056484", "0x0005656C", "0x00056570",   # models
++  "0x00057FD4", "0x00057FD8",   # world geometry
++]
++slti_sites = ["0x0001FD94", "0x000507C8", "0x00050FF8", "0x000514A8", "0x00051EB8"]
++bgez_sites = ["0x00050FEC", "0x0005149C", "0x00051EAC"]
++screen_x_sites = ["0x00022950"]
++near_sites = ["0x00056438", "0x00057F9C", "0x0001C5DC", "0x0001D6D0"]   # near clip, 1024 units at 4:3
++reach_sites = ["0x0001A118", "0x0001A1A0"]   # half-width of the map-cell view pyramid
++
++# VSync() gives up after 32768 polls per VBlank asked for. A faster guest CPU
++# (hp1.enhancement.steady-rate) polls more often, so allow eight times as many.
++[[recompiler.patch]]
++id = "vsync-timeout"
++address = "0x0005B76C"
++expected = "0x00052BC0"     # sll a1,a1,15
++replacement = "0x00052C80"  # sll a1,a1,18
++
++# Points above the top of the picture: the game shifts the packed screen Y as an
++# unsigned number before scaling it, so the facing test (NCLIP) reads a Y about
++# 24576 too low and can throw away a wall that faces the camera. Walls that close
++# were mostly cut at the near plane first at 4:3; the wide view, with its nearer
++# near plane, shows the holes. Shift as signed, and keep the two "off the top or
++# bottom" tests that read the same register working as before.
++[[recompiler.patch]]
++id = "signed-screen-y-world-y"
++address = "0x00057FB4"
++expected = "0x00187C02"     # srl t7,t8,16
++replacement = "0x00187C03"  # sra t7,t8,16
++
++[[recompiler.patch]]
++id = "signed-screen-y-world-off"
++address = "0x00057FE8"
++expected = "0x000F6BC2"     # srl t5,t7,15
++replacement = "0x000F6FC2"  # srl t5,t7,31
++
++[[recompiler.patch]]
++id = "signed-screen-y-world-bottom"
++address = "0x00057FEC"
++expected = "0x016F482A"     # slt t1,t3,t7
++replacement = "0x016F482B"  # sltu t1,t3,t7
++
++[[recompiler.patch]]
++id = "signed-screen-y-models-y"
++address = "0x00056460"
++expected = "0x00187C02"     # srl t7,t8,16
++replacement = "0x00187C03"  # sra t7,t8,16
++
++[[recompiler.patch]]
++id = "signed-screen-y-models-off"
++address = "0x00056494"
++expected = "0x000F6BC2"     # srl t5,t7,15
++replacement = "0x000F6FC2"  # srl t5,t7,31
++
++[[recompiler.patch]]
++id = "signed-screen-y-models-bottom"
++address = "0x00056498"
++expected = "0x016F482A"     # slt t1,t3,t7
++replacement = "0x016F482B"  # sltu t1,t3,t7
++
++[[recompiler.patch]]
++id = "signed-screen-y-models-lit-y"
++address = "0x00056550"
++expected = "0x00187C02"     # srl t7,t8,16
++replacement = "0x00187C03"  # sra t7,t8,16
++
++[[recompiler.patch]]
++id = "signed-screen-y-models-lit-off"
++address = "0x0005657C"
++expected = "0x000F6BC2"     # srl t5,t7,15
++replacement = "0x000F6FC2"  # srl t5,t7,31
++
++[[recompiler.patch]]
++id = "signed-screen-y-models-lit-bottom"
++address = "0x00056584"
++expected = "0x016F482A"     # slt t1,t3,t7
++replacement = "0x016F482B"  # sltu t1,t3,t7
+diff --git a/mods/preloaded/packages/hp1.enhancement.achievements/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.achievements/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..f3aef2a
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.achievements/1.0.0/manifest.toml
+@@ -0,0 +1,53 @@
++format_version = 5
++id = "hp1.enhancement.achievements"
++version = "1.0.0"
++name = "Achievements and Quick Saves"
++author = "HP1Recomp Linux"
++description = "Achievements for the story, the bosses and the collectibles, and saving anywhere with two buttons."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "achievements"
++name = "Achievements"
++description = "Hold View and press B (or F3) in the game to see them all. They count from the moment you start playing with them."
++group = "Achievements and Quick Saves"
++default_enabled = true
++
++[[plugin]]
++feature = "achievements"
++id = "hp1.achievements"
++
++[[option]]
++feature = "achievements"
++id = "count-saves"
++label = "Count what a save already has"
++description = "Also unlocks everything that was done in a save before achievements were added."
++group = "Achievements and Quick Saves"
++type = "boolean"
++default = "false"
++
++[[feature]]
++id = "quick-saves"
++name = "Quick Saves"
++description = "Hold View and press X (or F2) to save anywhere, View and Y (or F4) to go back there. Keep saving in the save books too."
++group = "Achievements and Quick Saves"
++default_enabled = true
++
++[[plugin]]
++feature = "quick-saves"
++id = "hp1.quick-saves"
++
++[[feature]]
++id = "notification-sounds"
++name = "Notification Sounds"
++description = "A chime for a new achievement, for saving and for loading."
++group = "Achievements and Quick Saves"
++default_enabled = true
++
++[[plugin]]
++feature = "notification-sounds"
++id = "hp1.notification-sounds"
+diff --git a/mods/preloaded/packages/hp1.enhancement.button-prompts/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.button-prompts/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..070234f
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.button-prompts/1.0.0/manifest.toml
+@@ -0,0 +1,22 @@
++format_version = 5
++id = "hp1.enhancement.button-prompts"
++version = "1.0.0"
++name = "Xbox Button Prompts"
++author = "HP1Recomp Linux"
++description = "Shows A, B, X, Y, LB, RB, LT and RT instead of the PlayStation buttons."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "button-prompts"
++name = "Xbox Button Prompts"
++description = "Turn off for the original prompts. Needs the OpenGL renderer. The voices still name the PlayStation buttons."
++group = "Controls"
++default_enabled = true
++
++[[plugin]]
++feature = "button-prompts"
++id = "hp1.button-prompts"
+diff --git a/mods/preloaded/packages/hp1.enhancement.hd-textures/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.hd-textures/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..8a240ba
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.hd-textures/1.0.0/manifest.toml
+@@ -0,0 +1,22 @@
++format_version = 5
++id = "hp1.enhancement.hd-textures"
++version = "1.0.0"
++name = "Sharper Textures"
++author = "HP1Recomp Linux"
++description = "Shows four times sharper walls, floors, characters and objects in every level."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "hd-textures"
++name = "Sharper Textures"
++description = "Needs the OpenGL renderer. Reads one pack per level from hd-textures/."
++group = "Visual"
++default_enabled = true
++
++[[plugin]]
++feature = "hd-textures"
++id = "hp1.hd-textures"
+diff --git a/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..634a00b
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml
+@@ -0,0 +1,59 @@
++format_version = 5
++id = "hp1.enhancement.right-stick-camera"
++version = "1.0.0"
++name = "Right-Stick Camera"
++author = "HP1Recomp Linux"
++description = "Turn and tilt the camera with the right stick. L2 and R2 still work."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "right-stick-camera"
++name = "Right-Stick Camera"
++description = "Push further to turn faster. Cutscenes and fixed cameras are left alone."
++group = "Controls"
++default_enabled = true
++
++[[option]]
++feature = "right-stick-camera"
++id = "speed"
++label = "Turn speed (%)"
++description = "100 is the speed of L2 and R2 with the stick pushed all the way."
++group = "Controls"
++type = "integer"
++min = 25
++max = 200
++step = 25
++default = 100
++
++[[option]]
++feature = "right-stick-camera"
++id = "invert-x"
++label = "Invert left/right"
++group = "Controls"
++type = "boolean"
++default = "false"
++
++[[option]]
++feature = "right-stick-camera"
++id = "tilt"
++label = "Tilt up/down"
++description = "The view returns to level when you let go of the stick."
++group = "Controls"
++type = "boolean"
++default = "true"
++
++[[option]]
++feature = "right-stick-camera"
++id = "invert-y"
++label = "Invert up/down"
++group = "Controls"
++type = "boolean"
++default = "false"
++
++[[plugin]]
++feature = "right-stick-camera"
++id = "hp1.right-stick-camera"
+diff --git a/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..a6129c2
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml
+@@ -0,0 +1,22 @@
++format_version = 5
++id = "hp1.enhancement.steady-rate"
++version = "1.0.0"
++name = "Steady Frame Rate"
++author = "HP1Recomp Linux"
++description = "Removes the original console's slowdown in busy scenes. The game still runs at its normal speed."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "steady-rate"
++name = "Steady Frame Rate"
++description = "Gives the emulated PlayStation processor more headroom so fights and outdoor areas hold 30 fps."
++group = "Performance"
++default_enabled = true
++
++[[plugin]]
++feature = "steady-rate"
++id = "hp1.steady-rate"
+diff --git a/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..e111db7
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml
+@@ -0,0 +1,22 @@
++format_version = 5
++id = "hp1.enhancement.widescreen"
++version = "1.0.0"
++name = "Widescreen (16:9)"
++author = "HP1Recomp Linux"
++description = "Shows more of the world on each side instead of stretching the picture. Movies and flat 2D screens stay 4:3."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "widescreen"
++name = "Widescreen (16:9)"
++description = "Wider field of view with correct proportions."
++group = "Visual"
++default_enabled = true
++
++[[plugin]]
++feature = "widescreen"
++id = "hp1.widescreen"
+diff --git a/src/hp1_achievements.c b/src/hp1_achievements.c
+new file mode 100644
+index 0000000..41a6a72
+--- /dev/null
++++ b/src/hp1_achievements.c
+@@ -0,0 +1,256 @@
++/* Achievements, quick saves and their sounds.
++ *
++ * The game keeps the story in one block of memory, which is also what it
++ * writes to the memory card: numbered flags, one bit each, and a few counters.
++ * Nearly every achievement is one of those flags. A save already has the flags
++ * for everything done before, so by default only what is reached while playing
++ * counts. What each flag means was read from the game's own
++ * level scripts and checked along a whole play-through. */
++#include "mod_plugins.h"
++
++#include <stdint.h>
++#include <string.h>
++
++/* The level being played, "T1L<world>M<part>". World 0 is the title and the
++ * menus, 9 the Quidditch game in the menu. */
++#define WORLD 0x8007B5DCu
++#define PART  0x8007D338u
++
++#define LAST_FIGHT (4u << 8 | 3u)
++#define STORYBOOK  (1u << 8 | 7u)
++
++#define FLAGS       0x80082679u     /* bit n is in byte n / 8 */
++#define CARDS       0x80082480u     /* wizard cards found, one byte */
++#define PLACES      0x800827E8u     /* places seen, x 4096; the save screen's % */
++#define BEANS       0x800827ECu     /* one count for each of four areas, x 4096 */
++#define PLAY_TIME   0x80082970u     /* in 1/60 s */
++#define OBJECTS     0x80078A18u     /* list of what is in the level now */
++#define OBJECT_NEXT 0x0Cu
++#define OBJECT_NAME 0x20u
++
++#define ALL_CARDS  17
++#define ALL_PLACES 47
++#define ALL_BEANS  300
++static const int k_beans[4] = {50, 70, 80, 100};
++
++enum {
++    FLAG_HEDWIG = 1, FLAG_FIREFLIES = 4, FLAG_CLOAK = 9, FLAG_KEY = 16,
++    FLAG_TONIC = 22, FLAG_ICE_POTION = 23, FLAG_FLUTE = 34, FLAG_SLOTH_BRAIN = 35,
++    FLAG_TROLL = 42, FLAG_FLUFFY = 43, FLAG_CHESS_1 = 44, FLAG_CHESS_2 = 46,
++    FLAG_CHESS_3 = 47, FLAG_GARGOYLE = 48, FLAG_BROOM_RACE = 51,
++    FLAG_HUFFLEPUFF = 55, FLAG_RAVENCLAW = 56, FLAG_MALFOY = 60, FLAG_CURSES = 83,
++    FLAG_FIRE_SEEDS = 94, FLAG_DEVILS_SNARE = 95, FLAG_LEVIOSA = 100,
++    FLAG_AVIFORS = 101, FLAG_VERDIMILLIOUS = 102, FLAG_INCENDIO = 103,
++    FLAG_VAULT_1 = 110, FLAG_VAULT_2 = 111, FLAG_VAULT_3 = 112,
++    FLAG_BEANS_PAID = 151,          /* four: the twins got all of an area's beans */
++    FLAG_PAST_FILCH = 160
++};
++
++/* In story order; the page shows them in this order too. */
++enum {
++    A_HEDWIG, A_LEVIOSA, A_MALFOY, A_INCENDIO, A_GARGOYLE, A_FIRE_SEEDS,
++    A_BROOM_RACE, A_HUFFLEPUFF, A_SLOTH_BRAIN, A_FIREFLIES, A_VERDIMILLIOUS,
++    A_CURSES, A_AVIFORS, A_CLOAK, A_FILCH, A_TROLL, A_RAVENCLAW, A_VAULTS,
++    A_TONIC, A_FLUTE, A_FLUFFY, A_DEVILS_SNARE, A_KEY, A_CHESS, A_ICE_POTION,
++    A_QUIRRELL, A_VOLDEMORT,
++    A_CARDS_1, A_CARDS_5, A_CARDS_10, A_CARDS_ALL,
++    A_BEANS_50, A_BEANS_150, A_BEANS_ALL,
++    A_PLACES_ALL, A_EVERYTHING,
++    A_COUNT
++};
++
++#define STORY 0
++#define LATER 1     /* past Filch: hidden until unlocked, to not give it away */
++
++static const PSXModAchievement k_list[A_COUNT] = {
++    [A_HEDWIG]        = {"hedwig", "Owl Post", "Free Hedwig", STORY},
++    [A_LEVIOSA]       = {"leviosa", "Swish and Flick", "Learn Wingardium Leviosa", STORY},
++    [A_MALFOY]        = {"malfoy", "Out with a Bang", "Beat Malfoy and his crackers", STORY},
++    [A_INCENDIO]      = {"incendio", "Playing with Fire", "Learn Incendio", STORY},
++    [A_GARGOYLE]      = {"gargoyle", "Stone Cold", "Beat the gargoyle", STORY},
++    [A_FIRE_SEEDS]    = {"fire-seeds", "Too Hot to Handle", "Pick up the fire seeds", STORY},
++    [A_BROOM_RACE]    = {"broom-race", "Give It Back!", "Win back Neville's Remembrall", STORY},
++    [A_HUFFLEPUFF]    = {"hufflepuff", "Youngest Seeker", "Beat Hufflepuff at Quidditch", STORY},
++    [A_SLOTH_BRAIN]   = {"sloth-brain", "Brain Drain", "Find the sloth brain", STORY},
++    [A_FIREFLIES]     = {"fireflies", "Jar of Light", "Find the fireflies for Snape", STORY},
++    [A_VERDIMILLIOUS] = {"verdimillious", "Bright Spark", "Learn Verdimillious", STORY},
++    [A_CURSES]        = {"curses", "Curse Breaker", "Break the four curses for Nick", STORY},
++    [A_AVIFORS]       = {"avifors", "Birds of a Feather", "Learn Avifors", STORY},
++    [A_CLOAK]         = {"cloak", "Now You See Me", "Get the Invisibility Cloak", STORY},
++    [A_FILCH]         = {"filch", "Out of Bounds", "Sneak past Filch and Mrs. Norris", STORY},
++    [A_TROLL]         = {"troll", "Troll in the Dungeon", "Beat the mountain troll", LATER},
++    [A_RAVENCLAW]     = {"ravenclaw", "Two in a Row", "Beat Ravenclaw at Quidditch", LATER},
++    [A_VAULTS]        = {"vaults", "Hold On Tight", "Bring back the coins from all three vaults", LATER},
++    [A_TONIC]         = {"tonic", "Errand Boy", "Buy everything for Norbert's tonic", LATER},
++    [A_FLUTE]         = {"flute", "Music Lesson", "Get Hagrid's flute", LATER},
++    [A_FLUFFY]        = {"fluffy", "Lullaby", "Get past Fluffy", LATER},
++    [A_DEVILS_SNARE]  = {"devils-snare", "Lighten Up", "Beat the Devil's Snare", LATER},
++    [A_KEY]           = {"winged-key", "Got It!", "Catch the winged key", LATER},
++    [A_CHESS]         = {"chess", "Checkmate", "Win all three games of chess", LATER},
++    [A_ICE_POTION]    = {"ice-potion", "Drink Up", "Get the ice potion", LATER},
++    [A_QUIRRELL]      = {"quirrell", "Two-Faced", "Beat Professor Quirrell", LATER},
++    [A_VOLDEMORT]     = {"voldemort", "The Boy Who Lived", "Beat Voldemort and finish the story", LATER},
++    [A_CARDS_1]       = {"cards-1", "Card Collector", "Find a wizard card", STORY},
++    [A_CARDS_5]       = {"cards-5", "Got, Got, Need", "Find 5 wizard cards", STORY},
++    [A_CARDS_10]      = {"cards-10", "Thick Album", "Find 10 wizard cards", STORY},
++    [A_CARDS_ALL]     = {"cards-all", "Full Album", "Find all 17 wizard cards", STORY},
++    [A_BEANS_50]      = {"beans-50", "Sweet Tooth", "Find 50 beans", STORY},
++    [A_BEANS_150]     = {"beans-150", "Every Flavour", "Find 150 beans", STORY},
++    [A_BEANS_ALL]     = {"beans-all", "Not One Left", "Find all 300 beans", STORY},
++    [A_PLACES_ALL]    = {"places-all", "Marauder", "See every place (100% on the save screen)", STORY},
++    [A_EVERYTHING]    = {"everything", "100%", "Find every bean, every card and every place", STORY},
++};
++
++/* Those that are one flag. */
++static const struct { uint8_t achievement, flag; } k_by_flag[] = {
++    {A_HEDWIG, FLAG_HEDWIG}, {A_LEVIOSA, FLAG_LEVIOSA}, {A_MALFOY, FLAG_MALFOY},
++    {A_INCENDIO, FLAG_INCENDIO}, {A_GARGOYLE, FLAG_GARGOYLE},
++    {A_FIRE_SEEDS, FLAG_FIRE_SEEDS}, {A_BROOM_RACE, FLAG_BROOM_RACE},
++    {A_SLOTH_BRAIN, FLAG_SLOTH_BRAIN},
++    {A_VERDIMILLIOUS, FLAG_VERDIMILLIOUS}, {A_CURSES, FLAG_CURSES},
++    {A_AVIFORS, FLAG_AVIFORS}, {A_CLOAK, FLAG_CLOAK}, {A_FILCH, FLAG_PAST_FILCH},
++    {A_TROLL, FLAG_TROLL}, {A_TONIC, FLAG_TONIC}, {A_FLUTE, FLAG_FLUTE},
++    {A_FLUFFY, FLAG_FLUFFY}, {A_DEVILS_SNARE, FLAG_DEVILS_SNARE},
++    {A_KEY, FLAG_KEY}, {A_ICE_POTION, FLAG_ICE_POTION},
++};
++
++#define CHECK_EVERY 15u             /* vblanks: four times a second */
++#define SETTLED 4                   /* checks in the same level before counting */
++#define SAME_GAME (180u * 60u)      /* more play time than this between two checks
++                                     * is another save */
++
++static uint32_t s_vblank;
++static uint32_t s_level;            /* world << 8 | part */
++static int      s_checks;           /* made in this level */
++static uint32_t s_time;             /* play time at the last check */
++static int      s_count_saves;      /* what a save already has counts too */
++static int      s_loaded;           /* first check of a save, a state or a new game */
++static uint8_t  s_before[A_COUNT];  /* reached before it was loaded: doesn't count */
++
++static int flag(int n)
++{
++    return psx_mod_read_byte(FLAGS + (uint32_t)n / 8) >> (n % 8) & 1;
++}
++
++static uint32_t count_at(uint32_t address)
++{
++    return psx_mod_read_word(address) >> 12;
++}
++
++static void unlock_if(int achievement, int reached)
++{
++    if (!reached) s_before[achievement] = 0;
++    else if (s_loaded && !s_count_saves) s_before[achievement] = 1;
++    else if (!s_before[achievement])
++        psx_mod_unlock_achievement((uint32_t)achievement);
++}
++
++/* now of goal, unlocked at the goal. */
++static void counted(int achievement, uint32_t now, uint32_t goal)
++{
++    psx_mod_set_achievement_progress((uint32_t)achievement, now, goal);
++    unlock_if(achievement, now >= goal);
++}
++
++static int in_ram(uint32_t address)
++{
++    address &= 0x1FFFFFFFu;
++    return address >= 0x10000u && address < 0x1FF000u && !(address & 3);
++}
++
++/* His ring of fire is only there once Quirrell is beaten and the fight with
++ * Voldemort has begun. */
++static int voldemort_here(void)
++{
++    static const char ring[] = "vbossDamageRing";
++    uint32_t object = psx_mod_read_word(OBJECTS);
++    for (int i = 0; i < 400 && in_ram(object); i++) {
++        const uint32_t name = psx_mod_read_word(object + OBJECT_NAME);
++        if (in_ram(name & ~3u)) {
++            unsigned k = 0;
++            while (k < sizeof ring && psx_mod_read_byte(name + k) == ring[k]) k++;
++            if (k == sizeof ring) return 1;
++        }
++        object = psx_mod_read_word(object + OBJECT_NEXT);
++    }
++    return 0;
++}
++
++static void check(uint32_t world, uint32_t part)
++{
++    for (unsigned i = 0; i < sizeof k_by_flag / sizeof *k_by_flag; i++)
++        unlock_if(k_by_flag[i].achievement, flag(k_by_flag[i].flag));
++    /* Snape takes the fireflies; the curses come after that. */
++    unlock_if(A_FIREFLIES, flag(FLAG_FIREFLIES) || flag(FLAG_CURSES));
++    /* These flags are set when a match begins, and only winning leads out. */
++    unlock_if(A_HUFFLEPUFF, flag(FLAG_HUFFLEPUFF) && !(world == 2 && part == 7));
++    unlock_if(A_RAVENCLAW, flag(FLAG_RAVENCLAW) && !(world == 2 && part >= 8));
++    unlock_if(A_VAULTS, flag(FLAG_VAULT_1) && flag(FLAG_VAULT_2) && flag(FLAG_VAULT_3));
++    unlock_if(A_CHESS, flag(FLAG_CHESS_1) && flag(FLAG_CHESS_2) && flag(FLAG_CHESS_3));
++
++    uint32_t beans = 0;
++    for (int i = 0; i < 4; i++) {
++        const uint32_t n = count_at(BEANS + 4u * (uint32_t)i);
++        const uint32_t all = (uint32_t)k_beans[i];
++        beans += flag(FLAG_BEANS_PAID + i) || n > all ? all : n;
++    }
++    const uint32_t cards = psx_mod_read_byte(CARDS), places = count_at(PLACES);
++    counted(A_CARDS_1, cards, 1);
++    counted(A_CARDS_5, cards, 5);
++    counted(A_CARDS_10, cards, 10);
++    counted(A_CARDS_ALL, cards, ALL_CARDS);
++    counted(A_BEANS_50, beans, 50);
++    counted(A_BEANS_150, beans, 150);
++    counted(A_BEANS_ALL, beans, ALL_BEANS);
++    counted(A_PLACES_ALL, places, ALL_PLACES);
++    unlock_if(A_EVERYTHING, cards >= ALL_CARDS && beans >= ALL_BEANS &&
++                                places >= ALL_PLACES);
++}
++
++static void on_vblank(void)
++{
++    if (!psx_mod_game_started() || ++s_vblank % CHECK_EVERY) return;
++    const uint32_t world = psx_mod_read_byte(WORLD), part = psx_mod_read_byte(PART);
++    const uint32_t level = world << 8 | part, time = psx_mod_read_word(PLAY_TIME);
++
++    if (level != s_level) {
++        /* The last fight has no flag. Winning it leads straight to the closing
++         * storybook; the play time tells that from loading another save. */
++        if (s_level == LAST_FIGHT && level == STORYBOOK && time >= s_time &&
++            time - s_time < 1800u) {
++            psx_mod_unlock_achievement(A_QUIRRELL);
++            psx_mod_unlock_achievement(A_VOLDEMORT);
++        }
++        s_level = level;
++        s_checks = 0;
++    }
++    if (world < 1 || world > 8 || part < 1) return;
++    if (time < s_time || time - s_time > SAME_GAME) s_loaded = 1;
++    s_time = time;
++    if (s_checks < SETTLED) { s_checks++; return; }
++    check(world, part);
++    if (level == LAST_FIGHT) unlock_if(A_QUIRRELL, voldemort_here());
++    s_loaded = 0;
++}
++
++static void activate(void)
++{
++    char text[16] = "";
++    s_count_saves = psx_mod_option_value("hp1.enhancement.achievements", "achievements",
++                                         "count-saves", text, sizeof text) &&
++                    strcmp(text, "true") == 0;
++    s_vblank = s_level = s_time = 0;
++    s_checks = 0;
++    s_loaded = 1;
++    memset(s_before, 0, sizeof s_before);
++    psx_mod_define_achievements(k_list, A_COUNT);
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_achievements_register)
++{
++    psx_mod_register_activation_plugin("hp1.achievements", activate);
++    psx_mod_register_vblank_plugin("hp1.achievements", on_vblank);
++    psx_mod_register_activation_plugin("hp1.quick-saves", psx_mod_enable_quick_saves);
++    psx_mod_register_activation_plugin("hp1.notification-sounds",
++                                       psx_mod_enable_notification_sounds);
++}
+diff --git a/src/hp1_button_prompts.c b/src/hp1_button_prompts.c
+new file mode 100644
+index 0000000..78f5736
+--- /dev/null
++++ b/src/hp1_button_prompts.c
+@@ -0,0 +1,298 @@
++/* Xbox button prompts. The game shows PlayStation buttons in three ways:
++ *
++ * - small pictures inside its text (20 x 14 texels, on a screen whose pixels
++ *   are 5 wide to 8 high),
++ * - big round symbols in the lessons and the flute game (32 x 32, square),
++ *   each with a dim version,
++ * - "R1", "L2" or "R2" typed out in a few lines.
++ *
++ * The pictures are recognised by the content hash of their texels and drawn as
++ * the ones made here; nothing in video memory changes. The typed names are
++ * edited in the level's text, which is loaded afresh with every level. Buttons
++ * are matched by position, like the default controls: Cross is A, Circle B,
++ * Square X, Triangle Y. */
++#include "mod_plugins.h"
++
++#include <math.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define PLUGIN "hp1.button-prompts"
++
++/* ---- drawing -------------------------------------------------------------- */
++
++#define SMALL_W 20
++#define SMALL_H 14
++#define BIG 32
++#define ART_SCALE 4                 /* what psx_mod_add_texture_art expects */
++#define SAMPLES 4                   /* per picture pixel and direction */
++
++typedef struct { float x, y; } Vec;
++typedef struct { float r, g, b; } Color;
++
++/* A letter is strokes in a box 0..1 wide and 0..1 high (y down). A bowl is the
++ * right half of a rounded box: a line, a half circle and a line back. */
++typedef struct { char kind; float x0, y0, x1, y1; } Stroke;
++typedef struct { char name; int n; Stroke s[4]; } Letter;
++
++static const Letter k_letters[] = {
++    {'A', 3, {{'l', 0, 1, .5f, 0}, {'l', .5f, 0, 1, 1}, {'l', .2f, .64f, .8f, .64f}}},
++    {'B', 4, {{'l', 0, 0, 0, 1}, {'b', 0, 0, .92f, .48f}, {'b', 0, .48f, 1, 1}, {0}}},
++    {'X', 2, {{'l', 0, 0, 1, 1}, {'l', 1, 0, 0, 1}}},
++    {'Y', 3, {{'l', 0, 0, .5f, .52f}, {'l', 1, 0, .5f, .52f}, {'l', .5f, .52f, .5f, 1}}},
++    {'L', 2, {{'l', 0, 0, 0, 1}, {'l', 0, 1, 1, 1}}},
++    {'R', 3, {{'l', 0, 0, 0, 1}, {'b', 0, 0, 1, .54f}, {'l', .5f, .54f, 1, 1}}},
++    {'T', 2, {{'l', 0, 0, 1, 0}, {'l', .5f, 0, .5f, 1}}},
++};
++
++static float to_line(Vec p, Vec a, Vec b)
++{
++    const float dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;
++    float t = len > 0 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / len : 0;
++    t = t < 0 ? 0 : t > 1 ? 1 : t;
++    return hypotf(p.x - a.x - t * dx, p.y - a.y - t * dy);
++}
++
++/* Distance from p to the middle of the letter's strokes. The letter fills the
++ * box at `at`, `size` large. */
++static float to_letter(Vec p, char name, Vec at, Vec size)
++{
++    float best = 1e9f;
++    for (size_t i = 0; i < sizeof k_letters / sizeof *k_letters; i++) {
++        if (k_letters[i].name != name) continue;
++        for (int k = 0; k < k_letters[i].n; k++) {
++            const Stroke* s = &k_letters[i].s[k];
++            const Vec a = {at.x + s->x0 * size.x, at.y + s->y0 * size.y};
++            const Vec b = {at.x + s->x1 * size.x, at.y + s->y1 * size.y};
++            float d = 1e9f;
++            if (s->kind == 'l') {
++                d = to_line(p, a, b);
++            } else if (s->kind == 'b') {
++                const float r = (b.y - a.y) / 2;
++                const Vec c = {b.x - r, a.y + r};
++                d = fminf(to_line(p, a, (Vec){c.x, a.y}), to_line(p, (Vec){a.x, b.y}, (Vec){c.x, b.y}));
++                if (p.x >= c.x) d = fminf(d, fabsf(hypotf(p.x - c.x, p.y - c.y) - r));
++            }
++            best = fminf(best, d);
++        }
++    }
++    return best;
++}
++
++/* Distance to a rounded box around the origin, negative inside. */
++static float to_box(Vec p, float half_w, float half_h, float r)
++{
++    const float x = fabsf(p.x) - half_w + r, y = fabsf(p.y) - half_h + r;
++    return hypotf(fmaxf(x, 0), fmaxf(y, 0)) + fminf(fmaxf(x, y), 0) - r;
++}
++
++static Color mix(Color a, Color b, float t)
++{
++    t = t < 0 ? 0 : t > 1 ? 1 : t;
++    return (Color){a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
++}
++
++typedef struct {
++    const char* label;              /* one letter: round; two: a shoulder button */
++    Color letter;
++    float half_w, half_h;           /* of the button */
++    float letter_w, letter_h, gap;  /* of each letter, and between two */
++    float stroke;                   /* half the line width */
++} Button;
++
++/* One point of the picture, in units that are square on the screen, from its
++ * middle. Returns 0 outside the button. */
++static int shade(const Button* b, Vec p, Color* out)
++{
++    const int n = (int)strlen(b->label);
++    const float radius = n == 1 ? b->half_w : b->half_h * .45f;
++    const float edge = to_box(p, b->half_w, b->half_h, radius);
++    if (edge > 0) return 0;
++
++    /* dark face, a little lighter at the top, with a rim lit from above */
++    const float down = p.y / b->half_h;
++    Color c = mix((Color){.27f, .27f, .28f}, (Color){.13f, .13f, .14f}, (down + 1) / 2);
++    const float rim = b->half_h * .13f;
++    if (edge > -rim)
++        c = mix((Color){.50f, .50f, .52f}, (Color){.07f, .07f, .08f}, (down + 1) / 2);
++
++    float d = 1e9f;
++    const float width = n * b->letter_w + (n - 1) * b->gap;
++    for (int i = 0; i < n; i++) {
++        const Vec at = {-width / 2 + i * (b->letter_w + b->gap), -b->letter_h / 2};
++        d = fminf(d, to_letter(p, b->label[i], at, (Vec){b->letter_w, b->letter_h}));
++    }
++    if (d < b->stroke) c = b->letter;
++    *out = c;
++    return 1;
++}
++
++/* Paints w x h texels at four times the size. unit_x, unit_y: a texel's size. */
++static uint8_t* paint(const Button* b, int w, int h, float unit_x, float unit_y)
++{
++    const int W = w * ART_SCALE, H = h * ART_SCALE;
++    uint8_t* px = calloc((size_t)W * H, 4);
++    if (!px) return NULL;
++    for (int y = 0; y < H; y++) {
++        for (int x = 0; x < W; x++) {
++            Color sum = {0, 0, 0};
++            int in = 0;
++            for (int s = 0; s < SAMPLES * SAMPLES; s++) {
++                const float fx = (x + (s % SAMPLES + .5f) / SAMPLES) / ART_SCALE - w / 2.0f;
++                const float fy = (y + (s / SAMPLES + .5f) / SAMPLES) / ART_SCALE - h / 2.0f;
++                Color c;
++                if (!shade(b, (Vec){fx * unit_x, fy * unit_y}, &c)) continue;
++                sum.r += c.r; sum.g += c.g; sum.b += c.b;
++                in++;
++            }
++            uint8_t* o = px + ((size_t)y * W + x) * 4;
++            if (!in) { o[0] = o[1] = o[2] = 40; continue; }  /* no dark halo */
++            o[0] = (uint8_t)(sum.r / in * 255 + .5f);
++            o[1] = (uint8_t)(sum.g / in * 255 + .5f);
++            o[2] = (uint8_t)(sum.b / in * 255 + .5f);
++            o[3] = (uint8_t)(in * 255 / (SAMPLES * SAMPLES));
++        }
++    }
++    return px;
++}
++
++/* ---- the game's pictures --------------------------------------------------- */
++
++#define GREEN  {.42f, .80f, .27f}
++#define RED    {.93f, .30f, .26f}
++#define BLUE   {.33f, .62f, .98f}
++#define YELLOW {.98f, .80f, .20f}
++#define WHITE  {.90f, .90f, .90f}
++#define DIM 0.5f                    /* the unlit symbols of the lessons */
++
++static const struct {
++    char label[3];
++    Color color;
++    uint64_t small;                 /* content hashes */
++    /* The big ones: whole, and without the last row and column. The game's
++     * polygons never reach those when they are drawn flat on the screen. */
++    uint64_t lit[2], dim[2];
++} k_buttons[] = {
++    {"A",  GREEN,  0x65dbaa3caec39b85,
++     {0x31b37ba436f0bd2e, 0xd2b888bb3e347cdb}, {0x54ad07491c0ce351, 0x1fa2da9f5763b0e3}},
++    {"B",  RED,    0x21fcb3734ac1cb62,
++     {0x2d5d5d39b0e244ac, 0x4db7a904d228b5d6}, {0x0505dcbdd50bcfa8, 0xc6f8aab1d708d343}},
++    {"X",  BLUE,   0xe16e27628d0604ff,
++     {0x883ed7a864f65b28, 0x252d915f13034b7e}, {0x51d7141de994c302, 0xb71aadaba354293f}},
++    {"Y",  YELLOW, 0xddc77bef08057376,
++     {0xd68eae367ccb7692, 0x12daa45474c794f5}, {0x6580f5d4b53720b7, 0x8052aaf2c09a179c}},
++    {"LB", WHITE,  0x812d09e9d2862836, {0}, {0}},
++    {"RB", WHITE,  0x2f8e3a36933bef23, {0}, {0}},
++    {"LT", WHITE,  0x24e95dc289a8c98b, {0}, {0}},
++    {"RT", WHITE,  0x0ceead94dd5e370a, {0}, {0}},
++};
++
++static void add(const Button* b, uint64_t hash, int w, int h, float unit_x, float unit_y)
++{
++    uint8_t* px = paint(b, w, h, unit_x, unit_y);
++    if (px) psx_mod_add_texture_art(hash, w, h, px);
++    free(px);
++}
++
++static void add_pictures(void)
++{
++    for (size_t i = 0; i < sizeof k_buttons / sizeof *k_buttons; i++) {
++        const Color c = k_buttons[i].color;
++        Button b = {k_buttons[i].label, c, 12.4f, 12.4f, 10.5f, 13.5f, 0, 1.75f};
++        if (k_buttons[i].label[1]) {
++            b.half_w = 12.5f; b.half_h = 12.0f;
++            b.letter_w = 6.2f; b.letter_h = 12.0f; b.gap = 4.4f; b.stroke = 1.35f;
++        }
++        /* 512 x 240 on a 4:3 screen, in units of 1/640 of its width */
++        add(&b, k_buttons[i].small, SMALL_W, SMALL_H, 1.25f, 2.0f);
++        if (!k_buttons[i].lit[0]) continue;
++        b = (Button){k_buttons[i].label, c, 15.4f, 15.4f, 12.5f, 15.5f, 0, 1.9f};
++        for (int cut = 0; cut < 2; cut++)
++            add(&b, k_buttons[i].lit[cut], BIG - cut, BIG - cut, 1, 1);
++        b.letter = (Color){c.r * DIM, c.g * DIM, c.b * DIM};
++        for (int cut = 0; cut < 2; cut++)
++            add(&b, k_buttons[i].dim[cut], BIG - cut, BIG - cut, 1, 1);
++    }
++}
++
++/* ---- the names typed out in the text --------------------------------------- */
++
++#define TEXT_TABLE_PTR 0x00079168u  /* -> pointers to the level's lines, which
++                                       follow the table; 16 bits a letter */
++#define LEVEL_ID 0x00082404u
++#define MAX_LINES 2048u
++#define MAX_LETTERS 1024u
++#define CHECK_EVERY 30u             /* VBlanks between looks at the same text */
++
++static uint32_t s_seen[4];
++static uint32_t s_wait;
++
++static uint32_t letter(uint32_t at)
++{
++    return psx_mod_read_byte(at) | (uint32_t)psx_mod_read_byte(at + 1) << 8;
++}
++
++/* Small letters are stored one lower than ASCII, so ` to y are a to z. */
++static int in_a_word(uint32_t c)
++{
++    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= '`' && c <= 'y');
++}
++
++static void rename_buttons(uint32_t line)
++{
++    uint32_t before = 0, c = letter(line);
++    for (uint32_t i = 0; c && i < MAX_LETTERS; i++, line += 2) {
++        const uint32_t next = letter(line + 2);
++        if ((c == 'L' || c == 'R') && (next == '1' || next == '2') &&
++            !in_a_word(before) && !in_a_word(letter(line + 4)))
++            psx_mod_write_byte(line + 2, next == '1' ? 'B' : 'T');
++        before = c;
++        c = next;
++    }
++}
++
++static int in_ram(uint32_t at)
++{
++    at &= 0x1FFFFFFFu;
++    return at >= 0x10000u && at < 0x1FF000u;
++}
++
++static void on_vblank(void)
++{
++    if (!psx_mod_game_started()) return;
++    const uint32_t table = psx_mod_read_word(TEXT_TABLE_PTR);
++    if (!in_ram(table) || (table & 3)) return;
++    const uint32_t first = psx_mod_read_word(table);
++    if (!in_ram(first) || first <= table) return;
++    const uint32_t lines = (first - table) / 4;
++    if (lines > MAX_LINES) return;
++
++    /* A new level, or the same place with other text: look at once. */
++    const uint32_t now[4] = {table, first, psx_mod_read_word(first & ~3u),
++                             psx_mod_read_word(LEVEL_ID)};
++    if (memcmp(now, s_seen, sizeof now)) {
++        memcpy(s_seen, now, sizeof now);
++        s_wait = 0;
++    }
++    if (s_wait) { s_wait--; return; }
++    s_wait = CHECK_EVERY;
++    for (uint32_t i = 0; i < lines; i++) {
++        const uint32_t line = psx_mod_read_word(table + 4 * i);
++        if (in_ram(line) && line >= first && !(line & 1)) rename_buttons(line);
++    }
++}
++
++static void activate(void)
++{
++    psx_mod_use_xbox_buttons();
++    add_pictures();
++    memset(s_seen, 0, sizeof s_seen);
++    s_wait = 0;
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_button_prompts_register)
++{
++    psx_mod_register_activation_plugin(PLUGIN, activate);
++    psx_mod_register_vblank_plugin(PLUGIN, on_vblank);
++}
+diff --git a/src/hp1_hd_textures.c b/src/hp1_hd_textures.c
+new file mode 100644
+index 0000000..d0a6ef6
+--- /dev/null
++++ b/src/hp1_hd_textures.c
+@@ -0,0 +1,13 @@
++/* Sharper textures: replaces the textures of the levels that have a pack in
++ * hd-textures/ next to the program. Other levels keep the original look. */
++#include "mod_plugins.h"
++
++static void activate(void)
++{
++    psx_mod_enable_texture_packs("hd-textures");
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_hd_textures_register)
++{
++    psx_mod_register_activation_plugin("hp1.hd-textures", activate);
++}
+diff --git a/src/hp1_right_stick.c b/src/hp1_right_stick.c
+new file mode 100644
+index 0000000..081755a
+--- /dev/null
++++ b/src/hp1_right_stick.c
+@@ -0,0 +1,235 @@
++/* Right-stick camera. Stock HP1 turns the camera on L2/R2 at one speed and
++ * leaves the right stick unread.
++ *
++ * Turning: the camera's own Strategy script asks "PAD & L2" / "PAD & R2", then
++ * checks for walls and runs Turn(amount). The stick answers that question for
++ * the camera's script only, and scales the amount. Cutscenes and fixed cameras
++ * never ask, so they keep control, and no other script sees a trigger press.
++ *
++ * Aiming a spell: that view reads the left stick instead and is already analog,
++ * so the right stick stands in for an idle left stick while the camera's script
++ * runs. No tilt there: the crosshair is fixed on screen and has to match the
++ * angle the game fires along.
++ *
++ * Tilting: the stick adds an angle to the camera's pitch between the end of one
++ * frame's drawing setup and the next run of the camera's script, which always
++ * sees its own value. It is active only while the script lets the player turn. */
++#include "mod_plugins.h"
++#include "cpu_state.h"
++
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define PKG "hp1.enhancement.right-stick-camera"
++#define FEATURE "right-stick-camera"
++#define PLUGIN "hp1.right-stick-camera"
++
++#define FN_SCRIPT_RUN 0x00036EBCu   /* run one object's script, a0 = object */
++#define FN_BITWISE_AND 0x00055ECCu
++#define FN_TURN_LEFT 0x0003EE7Cu
++#define FN_TURN_RIGHT 0x0003EEA8u
++#define FN_VIEW_GLOBALS 0x000240D4u /* camera angles -> culling globals */
++
++#define CAMERA_PTR 0x00078A0Cu
++#define PAD1 0x00078D0Cu            /* status, id, buttons, rx, ry, lx, ly */
++#define OBJ_STACK 0x04u
++#define OBJ_PITCH 0x24u             /* 4096ths of a turn, 12 fraction bits */
++
++#define OP_PAD_HELD 0x003F0007u     /* push engine variable 0x3F */
++#define OP_PUSH_L2 0x01000044u
++#define OP_PUSH_R2 0x02000044u
++
++#define OP_BRANCH_IF 0x14u          /* follows the question in the normal view */
++
++#define STICK_LY 0x00078DD4u        /* the pad driver's left stick: axis * 64 */
++#define STICK_LX 0x00078DD8u
++#define STICK_LEVEL 0x00078D94u     /* 0..127, under 45 reads as centred */
++#define STICK_LEVEL_MIN 45u
++
++#define DEAD_ZONE 0.10f
++#define MAX_TILT 200.0f             /* 4096ths of a turn: 17.6 degrees */
++#define MAX_PITCH 900               /* keep short of straight up or down */
++#define TILT_EASE 0.25f
++#define ASK_FRAMES 2                /* drawn frames a "may I turn" stays valid */
++
++static float s_speed;
++static int s_invert_x, s_invert_y, s_tilt_enabled;
++static int s_turning;               /* the stick answered this frame's question */
++static int s_ask_age, s_aim_age;
++static float s_tilt;
++static uint32_t s_tilt_object, s_pitch_script, s_pitch_shown;
++
++static float stick(uint32_t offset)
++{
++    if (psx_mod_read_byte(PAD1) != 0 || psx_mod_read_byte(PAD1 + 1) != 0x73)
++        return 0.0f;
++    const float v = ((float)psx_mod_read_byte(PAD1 + offset) - 128.0f) / 127.0f;
++    float t = (fabsf(v) - DEAD_ZONE) / (1.0f - DEAD_ZONE);
++    if (t <= 0.0f) return 0.0f;
++    if (t > 1.0f) t = 1.0f;
++    t *= 0.4f + 0.6f * t;           /* finer control near the centre */
++    return v < 0.0f ? -t : t;
++}
++
++static float stick_x(void) { return s_invert_x ? -stick(4) : stick(4); }
++static float stick_y(void) { return s_invert_y ? -stick(5) : stick(5); }
++
++/* The left stick's values as the camera's script sees them while aiming. */
++static const uint32_t k_stick_at[3] = {STICK_LX, STICK_LY, STICK_LEVEL};
++static uint32_t s_stick_real[3], s_stick_lent[3];
++static int s_stick_is_lent;
++
++static void return_left_stick(void)
++{
++    if (!s_stick_is_lent) return;
++    s_stick_is_lent = 0;
++    for (int i = 0; i < 3; i++)
++        if (psx_mod_read_word(k_stick_at[i]) == s_stick_lent[i])
++            psx_mod_write_word(k_stick_at[i], s_stick_real[i]);
++}
++
++static void lend_left_stick(void)
++{
++    if (psx_mod_read_word(STICK_LEVEL) >= STICK_LEVEL_MIN) return;
++    if (psx_mod_read_byte(PAD1) != 0 || psx_mod_read_byte(PAD1 + 1) != 0x73) return;
++    int x = (int)psx_mod_read_byte(PAD1 + 4) - 128;
++    int y = (int)psx_mod_read_byte(PAD1 + 5) - 128;
++    if (s_invert_x) x = -x;
++    if (s_invert_y) y = -y;
++    float level = sqrtf((float)(x * x + y * y));
++    if (level < (float)STICK_LEVEL_MIN) return;
++    if (level > 127.0f) level = 127.0f;
++    s_stick_lent[0] = (uint32_t)(x * 64);
++    s_stick_lent[1] = (uint32_t)(y * 64);
++    s_stick_lent[2] = (uint32_t)level;
++    for (int i = 0; i < 3; i++) {
++        s_stick_real[i] = psx_mod_read_word(k_stick_at[i]);
++        psx_mod_write_word(k_stick_at[i], s_stick_lent[i]);
++    }
++    s_stick_is_lent = 1;
++}
++
++static uint32_t camera(void) { return psx_mod_read_word(CAMERA_PTR); }
++
++static int is_camera(uint32_t object)
++{
++    return object && ((object ^ camera()) & 0x1FFFFFFFu) == 0;
++}
++
++static void remove_tilt(void)
++{
++    if (!s_tilt_object) return;
++    if (psx_mod_read_word(s_tilt_object + OBJ_PITCH) == s_pitch_shown)
++        psx_mod_write_word(s_tilt_object + OBJ_PITCH, s_pitch_script);
++    s_tilt_object = 0;
++}
++
++static void on_script_run(CPUState* cpu, uint32_t address)
++{
++    (void)address;
++    return_left_stick();
++    if (!is_camera(cpu->gpr[4])) return;
++    remove_tilt();
++    s_turning = 0;
++    if (s_aim_age < ASK_FRAMES) lend_left_stick();
++}
++
++static void on_bitwise_and(CPUState* cpu, uint32_t address)
++{
++    (void)address;
++    const uint32_t object = cpu->gpr[4];
++    if (!is_camera(object)) return;
++    const uint32_t pc = psx_mod_read_word(object); /* past this instruction */
++    const uint32_t mask_op = psx_mod_read_word(pc - 8);
++    if (mask_op != OP_PUSH_L2 && mask_op != OP_PUSH_R2) return;
++    if (psx_mod_read_word(pc - 12) != OP_PAD_HELD) return;
++
++    if ((psx_mod_read_word(pc) & 0xFFFFu) != OP_BRANCH_IF) {
++        s_aim_age = 0;
++        return;
++    }
++    s_ask_age = 0;
++    const float x = stick_x();
++    if (x == 0.0f || (mask_op == OP_PUSH_L2) != (x > 0.0f)) return;
++    const uint32_t held = psx_mod_read_word(object + OBJ_STACK) - 8;
++    const uint32_t mask = mask_op >> 16;
++    const uint32_t value = psx_mod_read_word(held);
++    if (value & 0x0300u) return;    /* a real trigger wins, at full speed */
++    psx_mod_write_word(held, value | mask);
++    s_turning = 1;
++}
++
++static void on_turn(CPUState* cpu, uint32_t address)
++{
++    (void)address;
++    if (!s_turning || !is_camera(cpu->gpr[4])) return;
++    const uint32_t top = psx_mod_read_word(cpu->gpr[4] + OBJ_STACK) - 4;
++    const float amount = (float)(int32_t)psx_mod_read_word(top);
++    psx_mod_write_word(top, (uint32_t)(int32_t)(amount * fabsf(stick_x()) * s_speed));
++    s_turning = 0;
++}
++
++static void on_view_globals(CPUState* cpu, uint32_t address)
++{
++    (void)cpu;
++    (void)address;
++    return_left_stick();
++    remove_tilt();
++    const int allowed = s_ask_age < ASK_FRAMES && s_aim_age >= ASK_FRAMES;
++    if (s_ask_age < ASK_FRAMES) s_ask_age++;
++    if (s_aim_age < ASK_FRAMES) s_aim_age++;
++    const float target = allowed && s_tilt_enabled ? stick_y() * MAX_TILT : 0.0f;
++    s_tilt += (target - s_tilt) * TILT_EASE;
++    if (fabsf(s_tilt) < 0.5f) {
++        s_tilt = 0.0f;
++        return;
++    }
++    const uint32_t object = camera();
++    if (!object) return;
++    s_pitch_script = psx_mod_read_word(object + OBJ_PITCH);
++    /* Signed angle: the scripts store either sign or a full turn's worth. */
++    const int32_t own = (int32_t)(s_pitch_script << 8) >> 20;
++    int32_t shown = own + (int32_t)s_tilt;
++    if (shown > MAX_PITCH) shown = own > MAX_PITCH ? own : MAX_PITCH;
++    if (shown < -MAX_PITCH) shown = own < -MAX_PITCH ? own : -MAX_PITCH;
++    if (shown == own) return;
++    s_pitch_shown = s_pitch_script + (uint32_t)((shown - own) * 4096);
++    psx_mod_write_word(object + OBJ_PITCH, s_pitch_shown);
++    s_tilt_object = object;
++}
++
++static int option_true(const char* id)
++{
++    char text[16] = "";
++    return psx_mod_option_value(PKG, FEATURE, id, text, sizeof text) &&
++           strcmp(text, "true") == 0;
++}
++
++static void activate(void)
++{
++    char text[16] = "";
++    long percent = 100;
++    if (psx_mod_option_value(PKG, FEATURE, "speed", text, sizeof text) && text[0])
++        percent = strtol(text, NULL, 10);
++    if (percent < 25 || percent > 200) percent = 100;
++    s_speed = (float)percent / 100.0f;
++    s_invert_x = option_true("invert-x");
++    s_invert_y = option_true("invert-y");
++    s_tilt_enabled = option_true("tilt");
++    s_turning = 0;
++    s_ask_age = s_aim_age = ASK_FRAMES;
++    s_stick_is_lent = 0;
++    s_tilt = 0.0f;
++    s_tilt_object = 0;
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_right_stick_register)
++{
++    psx_mod_register_activation_plugin(PLUGIN, activate);
++    psx_mod_register_function_entry_plugin(PLUGIN, FN_SCRIPT_RUN, on_script_run);
++    psx_mod_register_function_entry_plugin(PLUGIN, FN_BITWISE_AND, on_bitwise_and);
++    psx_mod_register_function_entry_plugin(PLUGIN, FN_TURN_LEFT, on_turn);
++    psx_mod_register_function_entry_plugin(PLUGIN, FN_TURN_RIGHT, on_turn);
++    psx_mod_register_function_entry_plugin(PLUGIN, FN_VIEW_GLOBALS, on_view_globals);
++}
+diff --git a/src/hp1_steady_rate.c b/src/hp1_steady_rate.c
+new file mode 100644
+index 0000000..86b368a
+--- /dev/null
++++ b/src/hp1_steady_rate.c
+@@ -0,0 +1,17 @@
++/* HP1 shows a new picture every second VBlank and drops to every third or
++ * fourth when its frame overruns. A faster guest CPU removes the overruns. The
++ * two-VBlank lock, and so the game's speed, stays the game's own; the VSync
++ * timeout patch in game.toml keeps that lock from giving up early. */
++#include "mod_plugins.h"
++
++#define HP1_CPU_PERCENT 200u
++
++static void activate(void)
++{
++    psx_mod_set_cpu_overclock(HP1_CPU_PERCENT);
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_steady_rate_register)
++{
++    psx_mod_register_activation_plugin("hp1.steady-rate", activate);
++}
+diff --git a/src/hp1_widescreen.c b/src/hp1_widescreen.c
+new file mode 100644
+index 0000000..09d131d
+--- /dev/null
++++ b/src/hp1_widescreen.c
+@@ -0,0 +1,13 @@
++/* 16:9 for HP1: selects the native-wide view. The per-site clip widening lives
++ * in game.toml ([widescreen.cull]). */
++#include "mod_plugins.h"
++
++static void activate(void)
++{
++    psx_mod_set_fixed_display_aspect(16, 9);
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_widescreen_register)
++{
++    psx_mod_register_activation_plugin("hp1.widescreen", activate);
++}

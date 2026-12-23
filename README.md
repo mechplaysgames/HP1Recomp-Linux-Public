@@ -1,0 +1,175 @@
+# HP1Recomp for Linux
+
+A native Linux build of *Harry Potter and the Sorcerer's Stone* (PS1, USA, SLUS-01415).
+The game's own code was translated to C and compiled for x86-64 Linux, so there is no
+PS1 emulator to set up. It is a Linux build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp),
+which targets Windows.
+
+Added in this version: widescreen, a steady frame rate, a right-stick camera, Xbox button prompts,
+sharper textures, quick saves, and achievements.
+
+**You need your own USA disc** (`.cue` and `.bin`). This repository has no game code, artwork or
+disc data in it, only the changes and the scripts that build the game from your disc. There is no
+ready-made download either, because the built game contains code translated from the disc.
+
+This is a fan project. It is not made, approved or supported by Warner Bros., Electronic Arts,
+Argonaut Games or Sony. The names belong to their owners.
+
+## Build
+
+On Ubuntu 24.04, install what the build needs:
+
+    sudo apt install git cmake ninja-build g++ python3 pkg-config libfreetype-dev \
+      libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+      libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libdrm-dev libgbm-dev \
+      libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev libusb-1.0-0-dev
+
+Other distributions have the same packages under other names; only Ubuntu 24.04 was tried. Then:
+
+    git clone https://github.com/mechplaysgames/HP1Recomp-Linux-Public.git && cd HP1Recomp-Linux-Public
+    tools/build-linux.sh "/path/to/your/game.cue"
+
+This downloads the exact upstream version used here, applies the two patches in `tools/patches`,
+translates the game's code from your disc, and puts everything in `HP1Recomp-Linux/`. It took about
+5 minutes on 4 cores. Running it again updates that folder and keeps your saves and settings.
+
+### Sharper textures
+
+    python3 -m venv venv && venv/bin/pip install -r tools/requirements-textures.txt
+    venv/bin/python tools/make-textures.py "/path/to/your/game.cue" HP1Recomp-Linux/hd-textures
+
+This enlarges the 12,422 textures on your disc with Real-ESRGAN and writes one file per level (about
+780 MB in total). It uses the processor and takes hours; add `--gpu` to use the graphics card through Vulkan. You
+can stop it and start it again. `--levels T1L4M001` does one level (the library). Without these files
+the game keeps its original textures.
+
+## Play
+
+1. Run `play.sh` in the `HP1Recomp-Linux` folder.
+2. The launcher should say **Disc verified**. If not, or if you moved your disc files, press
+   **Browse For Disc** and pick your `.cue` file.
+3. Press **PLAY**.
+
+F11 or Alt+Enter toggles fullscreen. Saves are in `saves/`.
+
+| PS1 button | Keyboard |
+|---|---|
+| Move | Arrow keys |
+| Cross / Square | X / Z |
+| Triangle / Circle | A / S |
+| L1 / R1 | Q / W |
+| L2 / R2 | E / R |
+| Start / Select | Enter / Right Shift |
+
+Controllers work through SDL3. Rebind anything in the launcher under **Configure**.
+
+| Extra | Controller | Keyboard |
+|---|---|---|
+| Quick save, anywhere | hold View, press X | F2 |
+| Go back to the quick save | hold View, press Y | F4 |
+| Achievements | hold View, press B | F3 |
+| Save menu with 12 slots | View + RB | F7 |
+
+## Settings
+
+- **Widescreen (16:9)** is on by default. It shows more of the world on each side and does not
+  stretch the picture. Turn it off in the launcher under **Mods**.
+- **Steady Frame Rate** is on by default. The original console slowed from 30 to 20 fps in busy
+  scenes. This gives the emulated processor twice the headroom, so those scenes hold 30 fps at the
+  normal game speed. Turn it off under **Mods**.
+- **Right-Stick Camera** is on by default. Push the right stick left or right to turn the camera
+  (further turns faster) and up or down to tilt it; the view levels out when you let go. L2 and R2
+  still work. In the aiming view (Triangle) the right stick aims like the left one. Turn speed,
+  invert and tilt options are under **Mods**. It needs a controller, because the keyboard has no
+  sticks. Quidditch, cutscenes and the pause menu ignore it.
+- **Xbox Button Prompts** is on by default. Messages, menus and lessons show A, B, X and Y in place
+  of Cross, Circle, Square and Triangle, and LB, RB, LT and RT in place of L1, R1, L2 and R2, also
+  where a message spells the name out. The F7 save menu shows them too. It needs the OpenGL renderer
+  (the default) and doesn't need the sharper textures. The voices still name the PlayStation
+  buttons. Turn it off under **Mods** for the original prompts. It only changes what is shown;
+  buttons are set under **Configure**.
+- **Quick Saves** is on by default. There is one quick save; the one before it is kept too, at the end
+  of the F7 menu. A quick save is a copy of the running program's memory, so an update of the game's
+  code can make it unusable. Save in the save books as well.
+- **Achievements** is on by default: 36 for the story, key items, bosses, cards, beans and places, the
+  last one for 100%. Those for later parts of the story stay hidden until you reach them. Only
+  what you do while playing counts, not what a save already has; an option under **Mods** changes
+  that. They are kept in `saves/achievements.cfg` and never leave the
+  computer.
+- **Notification Sounds** is on by default: a chime for a new achievement, for quick saves and for
+  loads.
+- **Sharper Textures** is on by default once you have made the texture files. Walls, floors,
+  characters and objects in every level use versions with four times the detail, read from
+  `hd-textures/` (one file per level). It needs the OpenGL renderer (the default). Turn it off under **Mods**.
+- **PGXP Precision** (under **Mods**) is off by default. It is meant to stop walls and floors from
+  wobbling, bending and cracking open. It looked right in software rendering but bad together with
+  the sharper textures on a real graphics card, so leave it off for now.
+- **Depth test** is on by default. The original sorts whole surfaces, so a wall further away can show
+  through a nearer floor or banister. Each pixel now keeps the nearest surface. It works with PGXP
+  off and needs the OpenGL renderer. To turn it off, set `depth_test = false` in `game.toml`.
+- **Internal resolution** defaults to 4K. Change it under **Settings**.
+- The game draws 30 pictures per second, as on the original console.
+
+In widescreen, the title and save menus, loading pictures and the opening movie stay 4:3 because
+the original art has no more picture at the sides.
+
+## Status
+
+Tested on Linux in 16:9 with simulated input, on a computer without a graphics card:
+
+- The whole story, from a new game to the credits, continuing from saved positions, without a crash
+  or freeze.
+- Every level file opens. Each playable one ran for at least 30 seconds of random input without a
+  crash or freeze.
+- Story intro, cutscenes, menus, dying and retrying, saving and loading, and Quidditch mode, which
+  opens after the credits.
+- Sharper textures: 48 of the 54 level files near their start, and 18 levels in play, including
+  most of the bosses.
+- Xbox button prompts, side by side with the originals: title, save, options and pause menus, spoken
+  messages, a book, the Charms lesson, the thorn bushes and Fluffy's flute, at 720p and 4K, with and
+  without the sharper textures. Not tested in French or Spanish.
+- Quick saves, achievements and their sounds: with keys and with a simulated controller, on the
+  OpenGL renderer. The achievements were checked against 83 saved positions from the start of the
+  story to the last fight, and the last two in the real ending. An old save and a new game both
+  start at 0 of 36. A missed catch in Quidditch goes on with the same match, so it doesn't count
+  as a win. Not tried: the 100% ones in play.
+- Right-stick camera: every option, spell aiming, the pause menu, the story intro and the start of
+  a Quidditch match.
+
+Known issue: when the camera pushes through a wall or stair rail, or is right beside wall
+panelling, a black area can show. The original game does this in 4:3 too.
+
+In cutscenes with a blur, the picture blurs all the way to the edges in 16:9, and floating dust
+specks fade out. In the original a speck could smear into a thin white line across the picture
+(`blur_blends_all` in `game.toml`).
+
+Walls close to the camera no longer vanish at the top of the picture. The original reads heights
+above the screen as very large numbers when it decides which walls face the camera, and the nearer
+edge of the 16:9 view made that show (`signed-screen-y` in `game.toml`).
+
+Not tested: finding everything (100%), and other graphics cards or controllers than one NVIDIA card
+and one Xbox-style controller, which were used for the first part of the story.
+
+## Report a problem
+
+Open an issue and say what you did, where in the game you were, your distribution, graphics card and
+controller, and whether it also happens with the mods turned off. A picture or your memory card file
+(`saves/card1.mcd`) helps. Please don't attach the built program, the texture files, save states
+(they hold a copy of the game's memory) or anything from the disc.
+
+## Credits and license
+
+- Recompilation project: l0rd92 (HP1Recomp)
+- Framework: PSXRecomp, by Matthew Stanley and the RetroPortingToolKit contributors
+- Sharper textures: made with Real-ESRGAN (x4plus model), by Xintao Wang and contributors
+- Launcher: recomp-ui. BIOS replacement: OpenBIOS, by the PCSX-Redux contributors
+- Texture format: worked out by OverSurge in PS1-Argonaut-Reverse
+- Original game: Argonaut Games, published by Electronic Arts
+
+Required Notice: Copyright (c) 2026 l0rd92
+
+HP1Recomp and PSXRecomp are licensed for **noncommercial use only** (PolyForm Noncommercial 1.0.0).
+See `LICENSE` and `licenses/`. The build adds the notices of the libraries it uses.
+
+The built `HP1Recomp` program contains code translated from the original game, and `hd-textures/` is
+made from its artwork, so don't share either of them.

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Builds the game for Linux from the original project's sources, this
+# repository's patches and your own disc.
+#
+# Usage: tools/build-linux.sh "/path/to/game.cue" [play-folder] [work-folder]
+#
+# The play folder (default: ./HP1Recomp-Linux) is what you run. Building into an
+# existing one updates it and keeps its saves, settings and texture packs.
+# The packages it needs are listed in README.md.
+set -euo pipefail
+HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+ROOT=$(dirname "$HERE")
+CUE=$(readlink -f "${1:?Pass the path to your USA .cue file}")
+OUT=$(readlink -m "${2:-HP1Recomp-Linux}")
+WORK=$(readlink -m "${3:-hp1-src}")
+COMMIT=4c37693bf81e2a2a9a5228f8b1e21c0528d71d38
+[ -f "$CUE" ] || { echo "Not found: $CUE" >&2; exit 1; }
+
+[ -d "$WORK/.git" ] || git clone https://github.com/l0rd92/HP1Recomp.git "$WORK"
+cd "$WORK"
+# Start from clean upstream sources each time (this discards edits in the work
+# folder), then apply the changes.
+git checkout -qf "$COMMIT"
+git clean -fdq src mods
+git submodule update --init --recursive --force
+git -C psxrecomp clean -fdq runtime recompiler/src
+git -C psxrecomp apply "$HERE/patches/psxrecomp-linux.patch"
+git apply "$HERE/patches/hp1-linux.patch"
+
+# Translate the game's code from the disc to C, then compile it.
+cmake -S psxrecomp/recompiler -B psxrecomp/recompiler/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build psxrecomp/recompiler/build
+python3 psxrecomp/psxrecomp_cli.py generate --config game.toml --project-root . \
+  --disc "$CUE" --no-aot-static --no-toolchain-download
+python3 tools/extract_us_gam.py disc/*.bin
+psxrecomp/recompiler/build/psxrecomp-game disc/US.GAM --ws-config game.toml --out-dir generated/secondary \
+  --runtime-code-segment kuseg --strict
+(cd psxrecomp && bash tools/regen_bios.sh --config bios/OpenBIOS.toml)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSX_DEBUG_TOOLS=OFF
+cmake --build build --target psx-runtime
+
+# Put together the play folder.
+mkdir -p "$OUT"/{assets,bios,docs,licenses,mods,saves,hd-textures}
+cp "build/$(cat build/psxrecomp_exe_name-psx-runtime.txt)" "$OUT/HP1Recomp.new"
+strip -s "$OUT/HP1Recomp.new"
+mv -f "$OUT/HP1Recomp.new" "$OUT/HP1Recomp"
+cp -r build/assets/. "$OUT/assets/"
+cp build/bios/openbios.bin build/bios/OpenBIOS.LICENSE "$OUT/bios/"
+rm -rf "$OUT/mods/bundled"
+cp -r build/mods/bundled "$OUT/mods/"
+cp game.toml LICENSE THIRD_PARTY_NOTICES.md "$OUT/"
+cp docs/assets/hp1recomp-icon.png "$OUT/docs/"
+cp "$ROOT/README.md" "$OUT/"
+cp "$HERE/play.sh" "$OUT/play.sh"
+chmod +x "$OUT/play.sh"
+cp "$ROOT"/licenses/* psxrecomp/runtime/licenses/* "$OUT/licenses/"
+cp recomp-ui/LICENSE "$OUT/licenses/recomp-ui-LICENSE.txt"
+cp recomp-ui/src/third_party/imgui/LICENSE.txt "$OUT/licenses/Dear-ImGui-LICENSE.txt"
+cp recomp-ui/assets/common/fonts/NOTICE.md "$OUT/licenses/recomp-ui-fonts-NOTICE.md"
+cp recomp-ui/assets/common/img/NOTICE.md "$OUT/licenses/recomp-ui-images-NOTICE.md"
+SDL=$(find build/_deps -maxdepth 2 -path '*sdl3*' -name 'LICENSE.txt' | head -n 1)
+[ -z "$SDL" ] || cp "$SDL" "$OUT/licenses/SDL3-LICENSE.txt"
+[ -f "$OUT/input.ini" ] || cp packaging/release/input.ini "$OUT/"
+# The launcher reads the disc's place from here.
+[ -f "$OUT/disc.cfg" ] || printf '%s\n' "$CUE" > "$OUT/disc.cfg"
+echo
+echo "Ready to play: $OUT/play.sh"
+echo "For the sharper textures, see 'Sharper textures' in README.md."

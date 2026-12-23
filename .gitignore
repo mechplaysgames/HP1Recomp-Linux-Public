@@ -1,0 +1,21 @@
+# Nothing from the game belongs in this repository.
+*.bin
+*.cue
+*.chd
+*.iso
+*.img
+*.hdt
+*.mcd
+*.pst
+SLUS_*
+US.GAM
+POTTER.*
+HP1Recomp
+HP1Recomp-Linux/
+hp1-src/
+hd-textures/
+hd-textures-cache/
+generated/
+saves/
+venv/
+__pycache__/
