@@ -1,12 +1,14 @@
 # HP1Recomp for Linux
 
+![The launcher: a candlelit vault with the Sorcerer's Stone](docs/launcher.jpg)
+
 A native Linux build of *Harry Potter and the Sorcerer's Stone* (PS1, USA, SLUS-01415).
 The game's own code was translated to C and compiled for x86-64 Linux, so there is no
 PS1 emulator to set up. It is a Linux build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp),
 which targets Windows.
 
 Added in this version: widescreen, a steady frame rate, a right-stick camera, Xbox button prompts,
-sharper textures, quick saves, and achievements.
+sharper textures, quick saves, achievements, and a launcher where you turn all of this on and off.
 
 **You need your own USA disc** (`.cue` and `.bin`). This repository has no game code, artwork or
 disc data in it, only the changes and the scripts that build the game from your disc. There is no
@@ -46,9 +48,13 @@ the game keeps its original textures.
 ## Play
 
 1. Run `play.sh` in the `HP1Recomp-Linux` folder.
-2. The launcher should say **Disc verified**. If not, or if you moved your disc files, press
-   **Browse For Disc** and pick your `.cue` file.
-3. Press **PLAY**.
+2. The launcher should say **Disc verified** at the bottom. If not, or if you moved your disc files,
+   open **Extras**, choose **Game disc** and pick your `.cue` file.
+3. Choose **Play**.
+
+The launcher works with a controller, the keyboard or the mouse. Each of the eight improvements is
+one of the candles floating in the hall, and it burns while the improvement is on. Everything you
+change is kept, also when you close the launcher without playing.
 
 F11 or Alt+Enter toggles fullscreen. Saves are in `saves/`.
 
@@ -61,7 +67,7 @@ F11 or Alt+Enter toggles fullscreen. Saves are in `saves/`.
 | L2 / R2 | E / R |
 | Start / Select | Enter / Right Shift |
 
-Controllers work through SDL3. Rebind anything in the launcher under **Configure**.
+Controllers work through SDL3. Change the buttons in the launcher under **Controls**, **Change buttons**.
 
 | Extra | Controller | Keyboard |
 |---|---|---|
@@ -73,41 +79,46 @@ Controllers work through SDL3. Rebind anything in the launcher under **Configure
 ## Settings
 
 - **Widescreen (16:9)** is on by default. It shows more of the world on each side and does not
-  stretch the picture. Turn it off in the launcher under **Mods**.
+  stretch the picture. Turn it off in the launcher under **Picture**.
 - **Steady Frame Rate** is on by default. The original console slowed from 30 to 20 fps in busy
   scenes. This gives the emulated processor twice the headroom, so those scenes hold 30 fps at the
-  normal game speed. Turn it off under **Mods**.
+  normal game speed. Turn it off under **Game**.
 - **Right-Stick Camera** is on by default. Push the right stick left or right to turn the camera
   (further turns faster) and up or down to tilt it; the view levels out when you let go. L2 and R2
   still work. In the aiming view (Triangle) the right stick aims like the left one. Turn speed,
-  invert and tilt options are under **Mods**. It needs a controller, because the keyboard has no
+  invert and tilt options are under **Controls**. It needs a controller, because the keyboard has no
   sticks. Quidditch, cutscenes and the pause menu ignore it.
 - **Xbox Button Prompts** is on by default. Messages, menus and lessons show A, B, X and Y in place
   of Cross, Circle, Square and Triangle, and LB, RB, LT and RT in place of L1, R1, L2 and R2, also
   where a message spells the name out. The F7 save menu shows them too. It needs the OpenGL renderer
   (the default) and doesn't need the sharper textures. The voices still name the PlayStation
-  buttons. Turn it off under **Mods** for the original prompts. It only changes what is shown;
-  buttons are set under **Configure**.
+  buttons. Turn it off under **Controls** for the original prompts. It only changes what is shown;
+  the buttons themselves are set under **Change buttons**.
 - **Quick Saves** is on by default. There is one quick save; the one before it is kept too, at the end
   of the F7 menu. A quick save is a copy of the running program's memory, so an update of the game's
   code can make it unusable. Save in the save books as well.
 - **Achievements** is on by default: 36 for the story, key items, bosses, cards, beans and places, the
   last one for 100%. Those for later parts of the story stay hidden until you reach them. Only
-  what you do while playing counts, not what a save already has; an option under **Mods** changes
-  that. They are kept in `saves/achievements.cfg` and never leave the
-  computer.
+  what you do while playing counts, not what a save already has; **Count earlier progress** under
+  **Game** changes that. They are kept in `saves/achievements.cfg` and never leave the computer.
 - **Notification Sounds** is on by default: a chime for a new achievement, for quick saves and for
   loads.
 - **Sharper Textures** is on by default once you have made the texture files. Walls, floors,
   characters and objects in every level use versions with four times the detail, read from
-  `hd-textures/` (one file per level). It needs the OpenGL renderer (the default). Turn it off under **Mods**.
-- **PGXP Precision** (under **Mods**) is off by default. It is meant to stop walls and floors from
+  `hd-textures/` (one file per level). It needs the OpenGL renderer (the default). Turn it off under
+  **Picture**.
+- **Steadier 3D shapes** (PGXP, under **Extras**) is off by default. It is meant to stop walls and floors from
   wobbling, bending and cracking open. It looked right in software rendering but bad together with
   the sharper textures on a real graphics card, so leave it off for now.
 - **Depth test** is on by default. The original sorts whole surfaces, so a wall further away can show
   through a nearer floor or banister. Each pixel now keeps the nearest surface. It works with PGXP
   off and needs the OpenGL renderer. To turn it off, set `depth_test = false` in `game.toml`.
-- **Internal resolution** defaults to 4K. Change it under **Settings**.
+- **Resolution** defaults to 4K. Change it under **Picture**, with smooth edges, scan lines and full
+  screen.
+- **Skip this launcher** (under **Extras**) starts the game right away. `play.sh --launcher` brings the
+  launcher back.
+- **Classic launcher** (under **Extras**) opens the plain launcher this one is built on, for the settings
+  that have no place here. Starting with `HP1_CLASSIC_LAUNCHER=1` does the same.
 - The game draws 30 pictures per second, as on the original console.
 
 In widescreen, the title and save menus, loading pictures and the opening movie stay 4:3 because
@@ -133,6 +144,8 @@ Tested on Linux in 16:9 with simulated input, on a computer without a graphics c
   story to the last fight, and the last two in the real ending. An old save and a new game both
   start at 0 of 36. A missed catch in Quidditch goes on with the same match, so it doesn't count
   as a win. Not tried: the 100% ones in play.
+- The launcher: every row with keys, the mouse and a simulated controller, changing buttons, windows
+  from 4:3 to 32:9, settings kept after closing it and after playing, and the start of the game.
 - Right-stick camera: every option, spell aiming, the pause menu, the story intro and the start of
   a Quidditch match.
 
@@ -162,7 +175,10 @@ controller, and whether it also happens with the mods turned off. A picture or y
 - Recompilation project: l0rd92 (HP1Recomp)
 - Framework: PSXRecomp, by Matthew Stanley and the RetroPortingToolKit contributors
 - Sharper textures: made with Real-ESRGAN (x4plus model), by Xintao Wang and contributors
-- Launcher: recomp-ui. BIOS replacement: OpenBIOS, by the PCSX-Redux contributors
+- Launcher: built on recomp-ui. Its hall was modelled and rendered for this project (`launcher/art`), with
+  nothing from the game or the films. Fonts: IM Fell Double Pica by Igino Marini, EB Garamond by Georg
+  Duffner and Octavio Pardo
+- BIOS replacement: OpenBIOS, by the PCSX-Redux contributors
 - Texture format: worked out by OverSurge in PS1-Argonaut-Reverse
 - Original game: Argonaut Games, published by Electronic Arts
 

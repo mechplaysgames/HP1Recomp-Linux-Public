@@ -26,6 +26,8 @@ git submodule update --init --recursive --force
 git -C psxrecomp clean -fdq runtime recompiler/src
 git -C psxrecomp apply "$HERE/patches/psxrecomp-linux.patch"
 git apply "$HERE/patches/hp1-linux.patch"
+rm -rf launcher
+cp -r "$ROOT/launcher" launcher
 
 # Translate the game's code from the disc to C, then compile it.
 cmake -S psxrecomp/recompiler -B psxrecomp/recompiler/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -49,7 +51,7 @@ cp build/bios/openbios.bin build/bios/OpenBIOS.LICENSE "$OUT/bios/"
 rm -rf "$OUT/mods/bundled"
 cp -r build/mods/bundled "$OUT/mods/"
 cp game.toml LICENSE THIRD_PARTY_NOTICES.md "$OUT/"
-cp docs/assets/hp1recomp-icon.png "$OUT/docs/"
+cp docs/assets/hp1recomp-icon.png "$ROOT/docs/launcher.jpg" "$OUT/docs/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$HERE/play.sh" "$OUT/play.sh"
 chmod +x "$OUT/play.sh"

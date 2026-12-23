@@ -88,7 +88,7 @@ index b2eb1a80..681c848d 100644
      ss << "extern uint32_t psx_ws_clip_edge_x(uint32_t v, uint32_t w); /* ws cull clip-edge bound load (gpu.c) */\n";
      ss << "extern int  psx_ws_cull_vxrange(uint32_t x, uint32_t imm); /* ws masked-u16 X window */\n";
 diff --git a/recompiler/src/config_loader.cpp b/recompiler/src/config_loader.cpp
-index c1c54043..e7263624 100644
+index c1c54043..cdb7968e 100644
 --- a/recompiler/src/config_loader.cpp
 +++ b/recompiler/src/config_loader.cpp
 @@ -84,6 +84,12 @@ uint32_t overlay_codegen_config_hash(const GameConfig& c) {
@@ -182,8 +182,31 @@ index c1c54043..e7263624 100644
      loaded.ws_cull_clip_edge_x_load_sites =
          std::move(ws_cull_clip_edge_x_load_sites);
      loaded.ws_cull_clip_edge_width = ws_cull_clip_edge_width;
+@@ -2545,6 +2587,13 @@ UserSettings load_user_settings(const fs::path& path) {
+                 s.has_audio_freq = true;
+             }
+         });
++        if (a.contains("volume")) try_get([&]{
++            const auto n = toml::find<int64_t>(a, "volume");
++            if (n >= 0 && n <= 100) {
++                s.audio_volume = (int)n;
++                s.has_audio_volume = true;
++            }
++        });
+         if (a.contains("spu_hq")) try_get([&]{
+             s.spu_hq = toml::find<bool>(a, "spu_hq"); s.has_spu_hq = true;
+         });
+@@ -2827,6 +2876,8 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
+     f << "\n[audio]\n";
+     if (s.has_audio_freq)
+         f << "frequency = " << s.audio_freq << "\n";
++    if (s.has_audio_volume)
++        f << "volume = " << s.audio_volume << "\n";
+     if (s.has_spu_hq)
+         f << "spu_hq = " << (s.spu_hq ? "true" : "false") << "\n";
+     if (s.has_hotkey_pad_rewind || s.has_hotkey_pad_save_state_menu ||
 diff --git a/recompiler/src/config_loader.h b/recompiler/src/config_loader.h
-index 7e5ebd00..5e1af1a7 100644
+index 7e5ebd00..0f22172a 100644
 --- a/recompiler/src/config_loader.h
 +++ b/recompiler/src/config_loader.h
 @@ -473,6 +473,17 @@ struct RuntimeConfig {
@@ -223,6 +246,14 @@ index 7e5ebd00..5e1af1a7 100644
      // [widescreen.cull] clip_edge_x_load_sites -- lh/lhu/lw loads of a screen-X
      // clip bound (e.g. a scratchpad clip rectangle compared with slt). While
      // revealed, a loaded 0 becomes -margin and a loaded clip_edge_width becomes
+@@ -1326,6 +1349,7 @@ struct UserSettings {
+     // [audio]
+     bool has_spu_hq         = false; bool spu_hq         = false;
+     bool has_audio_freq     = false; int  audio_freq     = 44100;
++    bool has_audio_volume   = false; int  audio_volume   = 100;   /* 0..100 */
+     // [bios] / [disc] / [memcard]
+     bool has_bios_path      = false; std::filesystem::path bios_path;
+     bool has_disc_path      = false; std::filesystem::path disc_path;
 diff --git a/recompiler/src/main_psx.cpp b/recompiler/src/main_psx.cpp
 index 5b4ff804..37ddb5a3 100644
 --- a/recompiler/src/main_psx.cpp
@@ -3693,7 +3724,7 @@ index 00000000..7da77f4b
 +    }
 +}
 diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
-index f189e92b..4714908b 100644
+index f189e92b..38c2d291 100644
 --- a/runtime/src/main.cpp
 +++ b/runtime/src/main.cpp
 @@ -27,6 +27,9 @@
@@ -4005,7 +4036,70 @@ index f189e92b..4714908b 100644
              gpu_ws_set_clip_edge_x_load_sites(
                  gc.ws_cull_clip_edge_x_load_sites.data(),
                  (int)gc.ws_cull_clip_edge_x_load_sites.size(),
-@@ -15380,9 +15561,21 @@ session_reboot:
+@@ -13679,6 +13860,7 @@ int main(int argc, char** argv) {
+             g_video_aspect_den = us.aspect_den;
+         }
+         if (us.has_audio_freq)     g_audio_freq      = us.audio_freq;
++        if (us.has_audio_volume)   host_volume_set(us.audio_volume);
+         if (us.has_spu_hq)         g_audio_spu_hq    = us.spu_hq;
+         if (us.has_rewind)        g_rewind_enabled = us.rewind ? 1 : 0;
+         if (us.has_rewind_depth)  g_rewind_depth   = us.rewind_depth;
+@@ -14246,6 +14428,7 @@ int main(int argc, char** argv) {
+             seed.aspect_num = g_video_aspect_num;
+             seed.aspect_den = g_video_aspect_den;         seed.has_aspect_ratio = true;
+             seed.audio_freq = g_audio_freq;               seed.has_audio_freq = true;
++            seed.audio_volume = host_volume_get();        seed.has_audio_volume = true;
+             seed.spu_hq = g_audio_spu_hq;                 seed.has_spu_hq = true;
+             seed.rewind = g_rewind_enabled != 0;          seed.has_rewind = true;
+             seed.rewind_depth = g_rewind_depth;           seed.has_rewind_depth = true;
+@@ -14635,7 +14818,8 @@ int main(int argc, char** argv) {
+ 
+             lr = rui_rc;
+ 
+-            if (lr == 0) {
++            /* Closing the window keeps the settings too (saved below). */
++            if (lr == 0 || lr == 1) {
+                 seed.netplay_player_name = ls.netplay_player_name;
+                 seed.has_netplay_player_name = true;
+                 if (rui_out_disc[0]) {
+@@ -14766,6 +14950,7 @@ int main(int argc, char** argv) {
+                 seed.turbo_loads = ls.turbo_loads != 0;
+                 seed.has_turbo_loads = turbo_loads_offered;
+                 host_volume_set(ls.volume);
++                seed.audio_volume = host_volume_get();         seed.has_audio_volume = true;
+                 /* Bundled-BIOS builds ignore any launcher-supplied path (the
+                  * picker is hidden, but a stale settings file could still
+                  * carry one) — resolve_bios_for_runtime would reject it and
+@@ -14887,6 +15072,28 @@ int main(int argc, char** argv) {
+             }
+ 
+             if (lr == 1) {
++                const PsxIrAdopted ir = psx_ir_adopt_launcher(
++                    kLauncherHasInternalResolution, ir_preset_seeded, ir_ss_seeded,
++                    seed.supersampling, ir_row_result, g_video_ref_lines,
++                    psx_sdl_display_pixel_height(nullptr), video_scale_ceiling());
++                seed.supersampling           = ir.save_ss;
++                seed.has_internal_resolution = ir.save_ir != PSX_IR_UNSET;
++                seed.internal_resolution     = ir.save_ir;
++                /* The launcher names the disc only on PLAY; disc.cfg has the
++                 * one it showed. Don't save game.toml's default place, which
++                 * may not exist. */
++                {
++                    std::error_code ec;
++                    const std::filesystem::path shown = read_cached_path(argv[0], "disc.cfg");
++                    if (!shown.empty() && std::filesystem::exists(shown, ec)) {
++                        seed.disc_path = shown;
++                        seed.has_disc_path = true;
++                    } else if (!std::filesystem::exists(seed.disc_path, ec)) {
++                        seed.has_disc_path = false;
++                    }
++                }
++                PSXRecompV4::save_user_settings(
++                    exe_dir_from_argv(argv[0]) / "settings.toml", seed);
+                 std::fprintf(stdout, "psxrecomp: launcher closed; exiting.\n");
+                 if (overlay_init_thread.joinable())
+                     overlay_init_thread.join();
+@@ -15380,9 +15587,21 @@ session_reboot:
          g_video_perspective_texturing = (*e && *e != '0') ? 1 : 0;
      if (const char* e = std::getenv("PSX_PGXP_CPU_MODE"))
          g_video_pgxp_cpu_mode = (*e && *e != '0') ? 1 : 0;

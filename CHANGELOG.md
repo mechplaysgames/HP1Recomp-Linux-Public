@@ -4,6 +4,9 @@
 
 First public version. Added to HP1Recomp, on Linux:
 
+- A launcher of its own: a candlelit vault with the Sorcerer's Stone, where each improvement you turn
+  on lights a candle. It works with a controller, the keyboard or the mouse, and it remembers your
+  settings, also when you close it without playing
 - Widescreen (16:9) that shows more of the world instead of stretching it
 - A steady 30 fps in scenes where the console slowed to 20
 - Right-stick camera
@@ -15,5 +18,5 @@ First public version. Added to HP1Recomp, on Linux:
 - Fixes: walls close to the camera vanishing at the top of the picture, and a thin white line and
   unblurred edges in blurred cutscenes
 
-Everything but the last line can be turned off. There is nothing to download but the source: the build makes the
-game from your own USA disc.
+Everything but the launcher and the fixes can be turned off. There is nothing to download but the
+source: the build makes the game from your own USA disc.

@@ -9,7 +9,7 @@ about: A crash, a glitch, a build that fails
 
 **Distribution, graphics card and controller**
 
-**Does it also happen with the mods turned off?** (launcher, under Mods)
+**Does it also happen with the mods turned off?** (launcher: put out all the candles under Picture, Game and Controls)
 
 <!-- A picture or saves/card1.mcd helps. Please don't attach the built program, texture files,
 save states or anything from the disc: they contain parts of the game. -->

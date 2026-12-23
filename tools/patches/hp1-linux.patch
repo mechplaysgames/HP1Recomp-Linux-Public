@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5062691..8bdbdd9 100644
+index 5062691..8e9871e 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -16,7 +16,11 @@ endif()
@@ -14,7 +14,7 @@ index 5062691..8bdbdd9 100644
      WINDOW_TITLE "Harry Potter and the Sorcerer's Stone Recompiled"
      APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/psxrecomp.ico"
      LAUNCHER_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga"
-@@ -25,9 +29,17 @@ psxrecomp_add_game_runtime(psx-runtime
+@@ -25,9 +29,19 @@ psxrecomp_add_game_runtime(psx-runtime
      MAX_PLAYERS 1
      GEN_MARKER "generated/SLUS_014.15_dispatch.c"
      GEN_FULL_GLOB "generated/SLUS_014.15_full_*.c"
@@ -29,6 +29,8 @@ index 5062691..8bdbdd9 100644
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_hd_textures.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_button_prompts.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_achievements.c")
++
++include("${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher.cmake")
 +
  # Phase 6: the boot EXE and guest-loaded US.GAM coexist as independent static
  # providers. Generated retail-derived C remains ignored. Reconfigure after
@@ -397,10 +399,10 @@ index 0000000..e111db7
 +id = "hp1.widescreen"
 diff --git a/src/hp1_achievements.c b/src/hp1_achievements.c
 new file mode 100644
-index 0000000..41a6a72
+index 0000000..4e9fe81
 --- /dev/null
 +++ b/src/hp1_achievements.c
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,262 @@
 +/* Achievements, quick saves and their sounds.
 + *
 + * The game keeps the story in one block of memory, which is also what it
@@ -634,6 +636,12 @@ index 0000000..41a6a72
 +    check(world, part);
 +    if (level == LAST_FIGHT) unlock_if(A_QUIRRELL, voldemort_here());
 +    s_loaded = 0;
++}
++
++/* For the launcher, which shows how many the player has. */
++int hp1_achievement_count(void)
++{
++    return A_COUNT;
 +}
 +
 +static void activate(void)
