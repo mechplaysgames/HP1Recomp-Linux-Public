@@ -1,5 +1,26 @@
 # Changes
 
+## v0.2.0
+
+To update, run `git pull`, then `tools/build-linux.sh` again as the first time. Your saves, quick saves,
+settings and achievements stay. If you changed lines in `game.toml`, change them again: the old file is
+kept as `game.toml.old`.
+
+- Smooth motion: 60 or 120 pictures a second, or as many as the screen shows, while the game keeps
+  its own speed. Off by default, in the launcher under **Picture**
+- An optional setting that makes the forest's Puffskeins easier to lead, under **Game**
+- A lower sound for achievements
+- Steadier 3D shapes (PGXP) now work together with the sharper textures, and leave no holes in hair and
+  faces. Still off by default, in the launcher under **Extras**
+- Faster in places with many see-through pieces, such as the Invisibility Cloak, the floor at Gringotts,
+  the Great Hall and Harry's reflection in the mirror
+- Sharper textures no longer slow the game down where a surface shimmers, such as the Invisibility
+  Cloak
+- With several controllers connected, the one you use counts, also when you switch it on during the game
+- Fixes: a black line between two pieces of sky with PGXP on, walls and floors that vanished for a moment
+  when they touched the camera, and lighter patches beside Hagrid's face when he blinks (sharper
+  textures, make them again to get it)
+
 ## v0.1.0
 
 First public version. Added to HP1Recomp, on Linux:

@@ -439,6 +439,30 @@ struct Launcher {
         }
     }
 
+    // The smooth motion improvement, on or off and its rate, as one choice.
+    void add_frame_rate() {
+        const char* const package = "hp1.enhancement.smooth-motion";
+        const char* const id = "smooth-motion";
+        const RecompLauncherCModFeature* f = feature(package, id);
+        if (!f || !m->mods->feature_option_get) return;
+        static const struct { const char *rate, *label; } RATES[] = {
+            {"", "30"}, {"60", "60"}, {"120", "120"}, {"0", "Match the screen"}};
+        const int count = (int)std::size(RATES);
+        int now = 0;
+        RecompLauncherCModOption o{};
+        if (f->enabled && m->mods->feature_option_get(m->mods->ctx, package, id, 0, &o))
+            for (int i = 1; i < count; i++)
+                if (!std::strcmp(o.value, RATES[i].rate)) now = i;
+        choice("Pictures a second", RATES[now].label,
+               "The game draws 30. More is smoother at the same speed, but needs a faster computer. Match the screen looks most even.",
+               [=, this](int dir) {
+                   const int next = (now + dir + count) % count;
+                   int ok = m->mods->feature_enable(m->mods->ctx, package, id, next != 0);
+                   if (ok && next) ok = m->mods->feature_set_option(m->mods->ctx, package, id, "rate", RATES[next].rate);
+                   check_mods(ok);
+               });
+    }
+
     // -- the pages ---------------------------------------------------------------
 
     void toggle(const char* label, bool on, const char* help, std::function<void()> f) {
@@ -498,6 +522,7 @@ struct Launcher {
                         "Shows more of the castle on each side, without stretching. Movies and menus keep their shape.");
             add_feature("hp1.enhancement.hd-textures", "hd-textures", "Sharper textures",
                         "Four times sharper walls, floors, characters and objects in every level.");
+            add_frame_rate();
             if (launcher_model_internal_resolution_offered(m)) {
                 const int n = launcher_model_internal_resolution_count(m), i = launcher_model_internal_resolution_index(m);
                 choice("Resolution", launcher_model_internal_resolution_label(m),
@@ -536,6 +561,10 @@ struct Launcher {
         case GAME:
             add_feature("hp1.enhancement.steady-rate", "steady-rate", "Steady frame rate",
                         "Holds 30 frames a second in fights and outdoors, where the PlayStation slowed down.");
+            add_feature("hp1.enhancement.puffskeins", "puffskein-range", "Attentive Puffskeins",
+                        "The Puffskeins in the forest notice Harry from further away, so they are easier to lead.");
+            add_option("hp1.enhancement.puffskeins", "puffskein-range", "range", "Puffskein range",
+                       "100% is the original game.", "%");
             add_feature("hp1.enhancement.achievements", "quick-saves", "Quick saves",
                         "Hold View and press X to save anywhere, View and Y to go back there. Keep using the save books too.");
             add_feature("hp1.enhancement.achievements", "achievements", "Achievements",

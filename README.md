@@ -7,8 +7,9 @@ The game's own code was translated to C and compiled for x86-64 Linux, so there 
 PS1 emulator to set up. It is a Linux build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp),
 which targets Windows.
 
-Added in this version: widescreen, a steady frame rate, a right-stick camera, Xbox button prompts,
-sharper textures, quick saves, achievements, and a launcher where you turn all of this on and off.
+Added in this version: widescreen, a steady frame rate, smooth motion at 60 or 120 pictures a second,
+a right-stick camera, Xbox button prompts, sharper textures, quick saves, achievements, and a launcher
+where you turn all of this on and off.
 
 **You need your own USA disc** (`.cue` and `.bin`). This repository has no game code, artwork or
 disc data in it, only the changes and the scripts that build the game from your disc. There is no
@@ -68,6 +69,7 @@ F11 or Alt+Enter toggles fullscreen. Saves are in `saves/`.
 | Start / Select | Enter / Right Shift |
 
 Controllers work through SDL3. Change the buttons in the launcher under **Controls**, **Change buttons**.
+With several connected, the one you use counts, also when you switch it on during the game.
 
 | Extra | Controller | Keyboard |
 |---|---|---|
@@ -83,6 +85,16 @@ Controllers work through SDL3. Change the buttons in the launcher under **Contro
 - **Steady Frame Rate** is on by default. The original console slowed from 30 to 20 fps in busy
   scenes. This gives the emulated processor twice the headroom, so those scenes hold 30 fps at the
   normal game speed. Turn it off under **Game**.
+- **Pictures a second** (under **Picture**) is 30 by default, as on the original console. 60, 120 or
+  **Match the screen** draw the scene again in between, with the camera, the characters, their
+  animations and sparks partway to their next place. The game itself still runs its 30 steps a
+  second, so speed, jumps and the clock don't change. The gauges, button prompts and spell rings
+  still move 30 times a second, and movies keep their own rate. It needs the OpenGL renderer and a
+  faster computer. When there is no time for all the pictures, every second, third or fourth refresh of
+  the screen gets one, so they stay evenly spaced, and the game keeps its speed. **Match the screen**
+  looks most even: 120 pictures can't be spread evenly over a 144 Hz
+  screen, for example. While this is on, `frame-pacing.log` in the game's folder says every ten
+  seconds how evenly the pictures came.
 - **Right-Stick Camera** is on by default. Push the right stick left or right to turn the camera
   (further turns faster) and up or down to tilt it; the view levels out when you let go. L2 and R2
   still work. In the aiming view (Triangle) the right stick aims like the left one. Turn speed,
@@ -94,6 +106,9 @@ Controllers work through SDL3. Change the buttons in the launcher under **Contro
   (the default) and doesn't need the sharper textures. The voices still name the PlayStation
   buttons. Turn it off under **Controls** for the original prompts. It only changes what is shown;
   the buttons themselves are set under **Change buttons**.
+- **Attentive Puffskeins** (under **Game**) is off by default. The Puffskeins in the forest notice
+  Harry from further away, 150% of the original distance unless you choose another, so they are
+  easier to lead to the holes. They also sit down a little further from him.
 - **Quick Saves** is on by default. There is one quick save; the one before it is kept too, at the end
   of the F7 menu. A quick save is a copy of the running program's memory, so an update of the game's
   code can make it unusable. Save in the save books as well.
@@ -107,9 +122,11 @@ Controllers work through SDL3. Change the buttons in the launcher under **Contro
   characters and objects in every level use versions with four times the detail, read from
   `hd-textures/` (one file per level). It needs the OpenGL renderer (the default). Turn it off under
   **Picture**.
-- **Steadier 3D shapes** (PGXP, under **Extras**) is off by default. It is meant to stop walls and floors from
-  wobbling, bending and cracking open. It looked right in software rendering but bad together with
-  the sharper textures on a real graphics card, so leave it off for now.
+- **Steadier 3D shapes** (PGXP, under **Extras**) is off by default. It stops walls and floors from
+  wobbling and bending while the camera moves, by keeping the exact position of every corner that the
+  original rounds to whole pixels. The game also decides from those positions which triangles face
+  away, so tiny ones are no longer skipped by mistake and leave no holes in hair and faces. Seen
+  working with the sharper textures at 4K on one NVIDIA card.
 - **Depth test** is on by default. The original sorts whole surfaces, so a wall further away can show
   through a nearer floor or banister. Each pixel now keeps the nearest surface. It works with PGXP
   off and needs the OpenGL renderer. To turn it off, set `depth_test = false` in `game.toml`.
@@ -119,14 +136,17 @@ Controllers work through SDL3. Change the buttons in the launcher under **Contro
   launcher back.
 - **Classic launcher** (under **Extras**) opens the plain launcher this one is built on, for the settings
   that have no place here. Starting with `HP1_CLASSIC_LAUNCHER=1` does the same.
-- The game draws 30 pictures per second, as on the original console.
 
 In widescreen, the title and save menus, loading pictures and the opening movie stay 4:3 because
 the original art has no more picture at the sides.
 
 ## Status
 
-Tested on Linux in 16:9 with simulated input, on a computer without a graphics card:
+Played on Linux by a person from a new game to the credits, with an Xbox-style controller on an NVIDIA
+RTX 4090, in 16:9 at 4K with the sharper textures and steadier 3D shapes. The last part ran with
+**Match the screen** on a 144 Hz screen and held an even 144 pictures a second nearly everywhere.
+
+Tested with simulated input as well, on a computer without a graphics card:
 
 - The whole story, from a new game to the credits, continuing from saved positions, without a crash
   or freeze.
@@ -152,6 +172,13 @@ Tested on Linux in 16:9 with simulated input, on a computer without a graphics c
 Known issue: when the camera pushes through a wall or stair rail, or is right beside wall
 panelling, a black area can show. The original game does this in 4:3 too.
 
+With more than 30 pictures a second, the picture can stop for a moment while a level loads. The mine
+carts at Gringotts were the slowest place on the RTX 4090, 32 to 36 pictures a second; they have been made
+faster since, but not measured there again.
+
+The very last scene is black, with only a laugh to hear. The disc has nothing more for it, so this is not
+a fault. In 16:9 a small piece of wall shows at the left edge.
+
 In cutscenes with a blur, the picture blurs all the way to the edges in 16:9, and floating dust
 specks fade out. In the original a speck could smear into a thin white line across the picture
 (`blur_blends_all` in `game.toml`).
@@ -160,8 +187,8 @@ Walls close to the camera no longer vanish at the top of the picture. The origin
 above the screen as very large numbers when it decides which walls face the camera, and the nearer
 edge of the 16:9 view made that show (`signed-screen-y` in `game.toml`).
 
-Not tested: finding everything (100%), and other graphics cards or controllers than one NVIDIA card
-and one Xbox-style controller, which were used for the first part of the story.
+Not tested: finding everything (100%), the steadier motion on slower graphics cards, and other graphics
+cards or controllers than the ones above.
 
 ## Report a problem
 

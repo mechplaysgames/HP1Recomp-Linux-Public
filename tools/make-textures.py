@@ -219,6 +219,29 @@ def enlarge(job):
         (px.shape[1] * 4, px.shape[0] * 4), Image.BICUBIC)
     return key, np.dstack([restore(orig, a), np.asarray(alpha)])
 
+# Hagrid's face with closed eyes shows the hair beside it in a lighter brown than
+# the face with open eyes, so a pale patch flashes up at every blink. That part
+# of the picture is taken from the open eyes instead.
+CLOSED, OPEN, PALE = "744dc6c0324602638bcba4d843f8fab2", "550779449f8d7a2d1ac8e91d0bf569e8", 0x8CC9
+
+def quiet_blink(px, closed, opened):
+    """The enlarged closed eyes with the hair of the open ones."""
+    pale = px == PALE
+    hair = np.zeros_like(pale)
+    hair[:, 0] = pale[:, 0]
+    while True:                                      # spreads in from the left edge
+        a = np.pad(hair, 1)
+        near = a[:-2, 1:-1] | a[2:, 1:-1] | a[1:-1, :-2] | a[1:-1, 2:]
+        grown = hair | (near & pale)
+        if (grown == hair).all():
+            break
+        hair = grown
+    hair |= near                                     # and the soft edge around it
+    part = Image.fromarray((hair * 255).astype(np.uint8)).resize(
+        (px.shape[1] * 4, px.shape[0] * 4), Image.BILINEAR)
+    part = np.asarray(part)[..., None] / 255
+    return (closed * (1 - part) + opened * part + 0.5).astype(np.uint8)
+
 # ---- packs (read by runtime/src/gpu_hd_tex.c) ----------------------------------
 
 BORDER, LAYER = 8, 2048
@@ -319,7 +342,10 @@ def main():
                     left = (shown - start) / i * (len(todo) - i) / 60
                     print(f"{i} of {len(todo)}, about {left:.0f} min left", flush=True)
     for name, keys in packs.items():
-        write_pack(out / f"{name}.hdt", [(unique[k], np.asarray(Image.open(cache / f"{k}.png"))) for k in keys])
+        hd = {k: np.asarray(Image.open(cache / f"{k}.png")) for k in keys}
+        if CLOSED in hd and OPEN in hd:
+            hd[CLOSED] = quiet_blink(unique[CLOSED], hd[CLOSED], hd[OPEN])
+        write_pack(out / f"{name}.hdt", [(unique[k], hd[k]) for k in keys])
         print(f"{name}.hdt: {len(keys)} textures", flush=True)
 
 

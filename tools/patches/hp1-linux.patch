@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5062691..8e9871e 100644
+index 5062691..9d0d14d 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -16,7 +16,11 @@ endif()
@@ -14,7 +14,7 @@ index 5062691..8e9871e 100644
      WINDOW_TITLE "Harry Potter and the Sorcerer's Stone Recompiled"
      APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/psxrecomp.ico"
      LAUNCHER_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga"
-@@ -25,9 +29,19 @@ psxrecomp_add_game_runtime(psx-runtime
+@@ -25,9 +29,22 @@ psxrecomp_add_game_runtime(psx-runtime
      MAX_PLAYERS 1
      GEN_MARKER "generated/SLUS_014.15_dispatch.c"
      GEN_FULL_GLOB "generated/SLUS_014.15_full_*.c"
@@ -25,18 +25,56 @@ index 5062691..8e9871e 100644
 +target_sources(psx-runtime PRIVATE
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_widescreen.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_steady_rate.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_near_clip.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_right_stick.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_hd_textures.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_button_prompts.c"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_achievements.c")
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_achievements.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_puffskeins.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_smooth_motion.c")
 +
 +include("${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher.cmake")
 +
  # Phase 6: the boot EXE and guest-loaded US.GAM coexist as independent static
  # providers. Generated retail-derived C remains ignored. Reconfigure after
  # generating US.GAM with --runtime-code-segment kuseg.
+@@ -58,6 +75,34 @@ if(HP1_USGAM_GENERATED)
+     target_sources(psx-runtime PRIVATE
+         ${HP1_USGAM_GENERATED}
+         "${CMAKE_CURRENT_SOURCE_DIR}/src/game_dispatch_composite.c")
++
++    # US.GAM's code once more, without the guest's clock, for the pictures in
++    # between (psxrecomp/runtime/include/render_pass_code.h).
++    set(_pass_dir "${CMAKE_CURRENT_BINARY_DIR}/pass_code")
++    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/US.GAM_decls.h"
++        _pass_names REGEX "^void (func|psx_alias_body)_[0-9A-F]+\\(")
++    list(TRANSFORM _pass_names REPLACE "^void ([A-Za-z0-9_]+).*"
++        "#define \\1 pass_\\1\n")
++    list(JOIN _pass_names "" _pass_names)
++    file(CONFIGURE OUTPUT "${_pass_dir}/names.h" CONTENT "${_pass_names}" @ONLY)
++    set(_pass_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/pass_code.c")
++    foreach(_shard IN LISTS HP1_USGAM_GENERATED)
++        get_filename_component(_name "${_shard}" NAME)
++        if(_name MATCHES "_full_")
++            file(CONFIGURE OUTPUT "${_pass_dir}/pass_${_name}" @ONLY CONTENT
++"#include \"names.h\"
++#include \"render_pass_code.h\"
++#include \"${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/US.GAM_decls.h\"
++#include \"render_pass_decls.h\"
++#include \"${_shard}\"
++")
++            list(APPEND _pass_sources "${_pass_dir}/pass_${_name}")
++        endif()
++    endforeach()
++    set_source_files_properties(${_pass_sources} PROPERTIES
++        INCLUDE_DIRECTORIES "${_pass_dir};${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary"
++        COMPILE_DEFINITIONS "psx_game_text_native_ok=usgam_psx_game_text_native_ok")
++    target_sources(psx-runtime PRIVATE ${_pass_sources})
+ else()
+     message(WARNING
+         "US.GAM native provider is absent; runtime retains interpreted fallback. "
 diff --git a/game.toml b/game.toml
-index fcf912c..5e25775 100644
+index fcf912c..fb448a2 100644
 --- a/game.toml
 +++ b/game.toml
 @@ -35,6 +35,9 @@ known_crc32 = [
@@ -49,19 +87,21 @@ index fcf912c..5e25775 100644
  
  [runtime]
  window_title = "Harry Potter and the Sorcerer's Stone Recompiled"
-@@ -43,6 +46,11 @@ overlay_cache = true
+@@ -43,6 +46,13 @@ overlay_cache = true
  
  [video]
  renderer = "opengl"
 +internal_resolution = "4k"
 +# The depth test (OpenGL) needs pgxp_cpu_mode, not the PGXP mod.
 +pgxp_cpu_mode = true        # the game rebuilds vertices with integer math
++pgxp_tolerance = -1.0       # keep every exact position, also in the second half of a pixel
++pgxp_facing = true          # and skip only triangles that really face away (holes in hair)
 +depth_test = true           # nearer surfaces cover farther ones per pixel
 +blur_blends_all = true      # dust specks fade in the cutscene blur, not smear into lines
  aspect_ratio = "4:3"
  
  [controller]
-@@ -58,3 +66,99 @@ deadzone = 6553
+@@ -58,3 +68,99 @@ deadzone = 6553
  require_cue = true
  required_tracks = 1
  required_disc_fp = "74c2928a408b298e9b19579da5f0e3a091daeda52e929178db412148724e9b1f"
@@ -276,6 +316,46 @@ index 0000000..8a240ba
 +[[plugin]]
 +feature = "hd-textures"
 +id = "hp1.hd-textures"
+diff --git a/mods/preloaded/packages/hp1.enhancement.puffskeins/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.puffskeins/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..80af883
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.puffskeins/1.0.0/manifest.toml
+@@ -0,0 +1,34 @@
++format_version = 5
++id = "hp1.enhancement.puffskeins"
++version = "1.0.0"
++name = "Attentive Puffskeins"
++author = "HP1Recomp Linux"
++description = "The Puffskeins in the forest notice Harry from further away."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "puffskein-range"
++name = "Attentive Puffskeins"
++description = "Makes them easier to lead to the holes. The rest of the puzzle stays the same."
++group = "Game"
++default_enabled = false
++
++[[option]]
++feature = "puffskein-range"
++id = "range"
++label = "Range (%)"
++description = "100 is the original game."
++group = "Game"
++type = "integer"
++min = 125
++max = 300
++step = 25
++default = 150
++
++[[plugin]]
++feature = "puffskein-range"
++id = "hp1.puffskeins"
 diff --git a/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml
 new file mode 100644
 index 0000000..634a00b
@@ -341,6 +421,55 @@ index 0000000..634a00b
 +[[plugin]]
 +feature = "right-stick-camera"
 +id = "hp1.right-stick-camera"
+diff --git a/mods/preloaded/packages/hp1.enhancement.smooth-motion/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.smooth-motion/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..1fe1a90
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.smooth-motion/1.0.0/manifest.toml
+@@ -0,0 +1,43 @@
++format_version = 5
++id = "hp1.enhancement.smooth-motion"
++version = "1.0.0"
++name = "Higher Frame Rate"
++author = "HP1Recomp Linux"
++description = "Draws extra pictures between the game's own 30 a second. The game's speed and rules stay the same."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[feature]]
++id = "smooth-motion"
++name = "Higher Frame Rate"
++description = "Smoother movement for everything in play. Needs the OpenGL renderer. The opening movies stay as they are."
++group = "Graphics"
++default_enabled = false
++
++[[option]]
++feature = "smooth-motion"
++id = "rate"
++label = "Pictures per second"
++description = "More pictures need a faster computer. When it can't keep up, some are left out and the game keeps its speed."
++group = "Graphics"
++type = "choice"
++default = "60"
++
++[[option.choice]]
++value = "60"
++label = "60"
++
++[[option.choice]]
++value = "120"
++label = "120"
++
++[[option.choice]]
++value = "0"
++label = "Match the screen"
++
++[[plugin]]
++feature = "smooth-motion"
++id = "hp1.smooth-motion"
 diff --git a/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml
 new file mode 100644
 index 0000000..a6129c2
@@ -988,12 +1117,191 @@ index 0000000..d0a6ef6
 +{
 +    psx_mod_register_activation_plugin("hp1.hd-textures", activate);
 +}
+diff --git a/src/hp1_near_clip.c b/src/hp1_near_clip.c
+new file mode 100644
+index 0000000..1914e52
+--- /dev/null
++++ b/src/hp1_near_clip.c
+@@ -0,0 +1,70 @@
++/* The game cuts walls and floors that reach behind the camera at its near
++ * plane, then checks which way the cut shape faces by its first three corners
++ * on the screen. When a corner lies just in front of that plane, the cut comes
++ * out on top of it, the three corners make no triangle, and the game leaves the
++ * shape out: a black gap at an edge of the picture until the camera moves on.
++ * Corners past the GPU's coordinate range can turn the test around as well.
++ * Work out the facing from the uncut corners instead. The wide view cuts nearer
++ * to the camera and draws more pictures, so it meets this more often. */
++#include <stdint.h>
++
++#include "cpu_state.h"
++#include "mod_plugins.h"
++
++/* The two routines that cut (level pieces and models) run the test with these
++ * return addresses, left by the last call before their loop. */
++#define RA_LEVEL 0x0001D16Cu
++#define RA_MODEL 0x0001C078u
++
++/* The corners of the triangle being cut, x, y, z as int16. ODD is the one on
++ * its own side of the plane. $s1 points to the first corner drawn. */
++#define ODD 0x0007A4A4u
++#define SECOND 0x0007A4ACu
++#define THIRD 0x0007A4B4u
++
++extern uint8_t* memory_get_ram_ptr(void);
++
++static void to_view(const CPUState* cpu, uint32_t corner, double out[3])
++{
++    const uint8_t* at = memory_get_ram_ptr() + corner;
++    double v[3];
++    for (int i = 0; i < 3; i++)
++        v[i] = (int16_t)(at[2 * i] | at[2 * i + 1] << 8);
++    for (int row = 0; row < 3; row++) {
++        out[row] = (int32_t)cpu->gte_ctrl[5 + row];
++        for (int i = 0; i < 3; i++) {
++            const int n = 3 * row + i;
++            const int16_t r = (int16_t)(cpu->gte_ctrl[n / 2] >> (n & 1 ? 16 : 0));
++            out[row] += r * v[i] / 4096.0;
++        }
++    }
++}
++
++/* Has the sign that the facing test has when all corners are in front. */
++static double facing(const CPUState* cpu, uint32_t a, uint32_t b, uint32_t c)
++{
++    double p[3], q[3], r[3];
++    to_view(cpu, a, p);
++    to_view(cpu, b, q);
++    to_view(cpu, c, r);
++    return p[0] * (q[1] * r[2] - q[2] * r[1]) +
++           p[1] * (q[2] * r[0] - q[0] * r[2]) +
++           p[2] * (q[0] * r[1] - q[1] * r[0]);
++}
++
++static int32_t cut_shape_facing(const CPUState* cpu, int32_t area)
++{
++    const uint32_t ra = cpu->gpr[31] & 0x1FFFFFFFu;
++    if (ra != RA_LEVEL && ra != RA_MODEL) return area;
++    const uint32_t first = cpu->gpr[17] & 0x1FFFFFFFu;
++    if (first == THIRD && area >= 0)    /* four corners left; drawn if below 0 */
++        return facing(cpu, THIRD, SECOND, ODD) < 0 ? -1 : area;
++    if (first == ODD && area < 0)       /* three; drawn unless below 0 */
++        return facing(cpu, ODD, SECOND, THIRD) > 0 ? 1 : area;
++    return area;
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_near_clip_register)
++{
++    psx_mod_set_facing_hook(cut_shape_facing);
++}
+diff --git a/src/hp1_puffskeins.c b/src/hp1_puffskeins.c
+new file mode 100644
+index 0000000..da9d18f
+--- /dev/null
++++ b/src/hp1_puffskeins.c
+@@ -0,0 +1,97 @@
++/* Puffskeins that notice Harry from further away. They come when Harry is
++ * within a distance their script keeps in a variable: a fixed part plus half
++ * their size, which grows with every bush they eat. The script only works it
++ * out again when that size changes, so it can be replaced between two runs. */
++#include "mod_plugins.h"
++
++#include <stdint.h>
++#include <stdlib.h>
++
++#define PKG     "hp1.enhancement.puffskeins"
++#define FEATURE "puffskein-range"
++
++#define WORLD   0x8007B5DCu
++#define PART    0x8007D338u
++#define OBJECTS 0x80078A18u         /* list of what is in the level now */
++#define OBJECT_LOCALS 0x08u         /* the script's variables, one word each */
++#define OBJECT_NEXT   0x0Cu
++#define OBJECT_NAME   0x20u
++#define OBJECT_SIZE   0xD2u         /* x 4096, 16 bits */
++#define MAX_OBJECTS 600
++
++/* The forest is world 2. The maze has two Puffskeins that differ in the fixed
++ * part, so there it is a variable too. */
++#define FOREST 2u
++static const struct {
++    uint32_t part;
++    const char *name;
++    uint32_t range;                 /* number of the variable */
++    int      fixed_local;           /* the fixed part: a variable, or -1 */
++    uint32_t fixed;                 /* x 4096 */
++} k_puffskeins[] = {
++    {2u, "Puffskein", 11u, -1, 2048u},
++    {6u, "Puffskein2", 15u, 3, 0u},
++};
++
++static uint32_t s_percent;
++
++static int in_ram(uint32_t address)
++{
++    return (address & 0x1FFFFFFFu) >= 0x10000u && (address & 0x1FFFFFFFu) < 0x1FFF00u;
++}
++
++static int named(uint32_t object, const char *name)
++{
++    const uint32_t at = psx_mod_read_word(object + OBJECT_NAME);
++    if (!in_ram(at)) return 0;
++    for (uint32_t i = 0;; i++) {
++        if (psx_mod_read_byte(at + i) != (uint8_t)name[i]) return 0;
++        if (!name[i]) return 1;
++    }
++}
++
++static void widen(uint32_t object, unsigned kind)
++{
++    const uint32_t locals = psx_mod_read_word(object + OBJECT_LOCALS);
++    if (!in_ram(locals)) return;
++    const uint32_t at = locals + k_puffskeins[kind].range * 4u;
++    const uint32_t range = psx_mod_read_word(at);
++    uint32_t own = k_puffskeins[kind].fixed;
++    if (k_puffskeins[kind].fixed_local >= 0)
++        own = psx_mod_read_word(locals + (uint32_t)k_puffskeins[kind].fixed_local * 4u);
++    own += psx_mod_read_half(object + OBJECT_SIZE) / 2u;
++    const uint32_t wide = own * s_percent / 100u;
++    /* Smaller than its own value: the script has not set it yet. */
++    if (own < 0x10000u && range >= own && range < wide)
++        psx_mod_write_word(at, wide);
++}
++
++static void each_vblank(void)
++{
++    if (!s_percent || !psx_mod_game_started() || psx_mod_read_byte(WORLD) != FOREST)
++        return;
++    const uint32_t part = psx_mod_read_byte(PART);
++    unsigned kind = 0;
++    while (k_puffskeins[kind].part != part)
++        if (++kind == sizeof k_puffskeins / sizeof k_puffskeins[0]) return;
++    uint32_t object = psx_mod_read_word(OBJECTS);
++    for (int n = 0; n < MAX_OBJECTS && in_ram(object); n++) {
++        if (named(object, k_puffskeins[kind].name)) widen(object, kind);
++        object = psx_mod_read_word(object + OBJECT_NEXT);
++    }
++}
++
++static void activate(void)
++{
++    char value[16];
++    s_percent = 150u;
++    if (psx_mod_option_value(PKG, FEATURE, "range", value, sizeof value))
++        s_percent = (uint32_t)atoi(value);
++    if (s_percent < 100u || s_percent > 300u) s_percent = 150u;
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_puffskeins_register)
++{
++    psx_mod_register_activation_plugin("hp1.puffskeins", activate);
++    psx_mod_register_vblank_plugin("hp1.puffskeins", each_vblank);
++}
 diff --git a/src/hp1_right_stick.c b/src/hp1_right_stick.c
 new file mode 100644
-index 0000000..081755a
+index 0000000..26a3bba
 --- /dev/null
 +++ b/src/hp1_right_stick.c
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,240 @@
 +/* Right-stick camera. Stock HP1 turns the camera on L2/R2 at one speed and
 + * leaves the right stick unread.
 + *
@@ -1012,6 +1320,7 @@ index 0000000..081755a
 + * sees its own value. It is active only while the script lets the player turn. */
 +#include "mod_plugins.h"
 +#include "cpu_state.h"
++#include "psx_cycle_freeze.h"
 +
 +#include <math.h>
 +#include <stdlib.h>
@@ -1123,6 +1432,7 @@ index 0000000..081755a
 +
 +static void on_script_run(CPUState* cpu, uint32_t address)
 +{
++    if (g_psx_render_pass_active) return;    /* an extra picture */
 +    (void)address;
 +    return_left_stick();
 +    if (!is_camera(cpu->gpr[4])) return;
@@ -1133,6 +1443,7 @@ index 0000000..081755a
 +
 +static void on_bitwise_and(CPUState* cpu, uint32_t address)
 +{
++    if (g_psx_render_pass_active) return;    /* an extra picture */
 +    (void)address;
 +    const uint32_t object = cpu->gpr[4];
 +    if (!is_camera(object)) return;
@@ -1158,6 +1469,7 @@ index 0000000..081755a
 +
 +static void on_turn(CPUState* cpu, uint32_t address)
 +{
++    if (g_psx_render_pass_active) return;    /* an extra picture */
 +    (void)address;
 +    if (!s_turning || !is_camera(cpu->gpr[4])) return;
 +    const uint32_t top = psx_mod_read_word(cpu->gpr[4] + OBJ_STACK) - 4;
@@ -1168,6 +1480,7 @@ index 0000000..081755a
 +
 +static void on_view_globals(CPUState* cpu, uint32_t address)
 +{
++    if (g_psx_render_pass_active) return;    /* an extra picture */
 +    (void)cpu;
 +    (void)address;
 +    return_left_stick();
@@ -1229,6 +1542,536 @@ index 0000000..081755a
 +    psx_mod_register_function_entry_plugin(PLUGIN, FN_TURN_RIGHT, on_turn);
 +    psx_mod_register_function_entry_plugin(PLUGIN, FN_VIEW_GLOBALS, on_view_globals);
 +}
+diff --git a/src/hp1_smooth_motion.c b/src/hp1_smooth_motion.c
+new file mode 100644
+index 0000000..0486454
+--- /dev/null
++++ b/src/hp1_smooth_motion.c
+@@ -0,0 +1,524 @@
++/* More pictures per second. HP1 moves everything in steps of 1/30 s and draws
++ * once per step. The steps stay as they are; this draws the scene again between
++ * two of them, with the camera and everything that moves part of the way along.
++ *
++ * One turn of the game's main loop draws state k and then runs the logic that
++ * makes state k + 1. Right after that, the display is about to show the picture
++ * of state k - 1. So the pictures to add now lie between k - 1 and k: take the
++ * memory of k, move everything back towards k - 1, and run the game's own
++ * drawing code. Whatever can't be partway, such as text, is already as in k, so
++ * nothing shows, goes and shows again.
++ * The runtime's render passes undo everything but the picture (RENDER_PASSES.md). */
++#include "mod_plugins.h"
++#include "pgxp.h"
++#include "cpu_state.h"
++#include "psx_cycle_freeze.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++/* Plugins run in the order of their package names. This one has to come after
++ * right-stick-camera, whose tilt belongs in the states kept here. */
++#define PKG "hp1.enhancement.smooth-motion"
++#define FEATURE "smooth-motion"
++#define PLUGIN "hp1.smooth-motion"
++
++#define FN_VIEW_GLOBALS 0x000240D4u  /* the last thing a turn of play does */
++/* A turn starts with these, a look at the controllers and a step of the
++ * streamed sound. That last one can wait for the disc. */
++#define FN_CLEAR_LIST 0x000140F0u
++#define FN_FADE 0x0002A280u
++#define TURN_STARTED 0x00077A48u
++#define FN_SWAP 0x00011630u          /* swap the two pictures, without waiting */
++#define MODE_FUNCTIONS 0x0006AFF4u
++
++#define MODE 0x000775DCu             /* 3: play */
++#define PICTURE 0x00077800u          /* which of the two is being drawn */
++#define LIST 0x00077870u             /* which drawing list is being filled */
++#define LISTS 0x0007F184u            /* two, of 1024 tags, the last one first */
++#define LIST_BYTES 0x1000u
++#define PACKETS 0x00078E64u          /* two: the end of what each list draws */
++/* Letters are drawn into a page in RAM when a text first needs them. The flip
++ * loads that page into video memory, which is after a pass has used it. */
++#define LETTERS_NEW 0x00078A74u      /* a byte: the page has letters not loaded */
++#define LETTERS_AT 0x00078A6Cu       /* its place in video memory: x */
++#define LETTERS_AT_Y 0x00078A70u     /* and y */
++#define LETTERS_PAGE 0x000789D0u     /* pointer to it */
++#define LETTERS_W 0x30u
++#define LETTERS_H 0xF8u
++#define FN_SCRIPT_RUN 0x00036EBCu    /* first called when the drawing is done */
++#define STEPS_DUE 0x00078AC8u        /* logic steps owed, 0x100 each */
++#define VBLANKS 0x00078AE0u
++#define LAST_VBLANKS 0x00078AD4u
++#define DISPLAY_ENVS 0x00078BB4u     /* two DISPENV */
++#define DRAW_ENVS 0x00078BF4u        /* two DRAWENV */
++
++#define OBJECTS 0x00078A18u          /* everything in the level, a linked list */
++#define OBJECTS_2 0x00078A20u        /* and another */
++#define OBJ_NEXT 0x0Cu
++#define OBJ_TYPE 0x20u
++#define OBJ_ANGLES 0x24u             /* 4096ths of a turn, 12 fraction bits */
++#define OBJ_POSITION 0x34u
++#define OBJ_ANGLES_2 0x44u
++#define OBJ_POSITION_2 0x54u
++#define OBJ_MATRIX 0x64u
++#define OBJ_MODEL 0xC8u
++#define OBJ_ANIMATION 0x138u
++#define OBJ_FRAME 0x13Cu
++#define OBJ_SIZE 0x16Cu
++#define FULL_TURN 0x1000000u
++#define MAX_STEP 3000                /* farther in one step is a jump */
++#define CAMERA 0x00078A0Cu           /* the object the view is seen from */
++#define CAMERA_MAX_STEP 1200         /* in play it stays under 1000 */
++#define CAMERA_MAX_TURN (200 << 12)  /* and turns less than 64 (6 degrees) */
++#define MAX_GAP 8u                   /* refreshes between turns; more is loading */
++
++/* An animation turns a model's joints (a matrix each, worked out from the
++ * frame number while drawing) or moves its corners (changed in place). */
++#define ANIM_CORNERS 0x10u           /* how many corners it moves */
++#define ANIM_JOINTS 0x18u
++#define ANIM_TABLE 0x1Cu             /* per frame, joints worked out before */
++#define ANIM_PACKED 0x20u
++#define ANIM_UNPACKED 0x2Cu
++#define ANIM_SIZE 0x30u
++#define MODEL_CORNERS 0x4Cu
++#define FN_JOINTS 0x00022C2Cu        /* works out the joints of an object */
++#define JOINTS 0x0007CCB8u
++#define JOINT_SIZE 24u               /* a 3x3 matrix and a position, int16 */
++#define MAX_JOINTS 40u
++#define MAX_OBJECTS 256
++
++/* Never used by the game: between its data and the deepest the stack goes. */
++#define SCRATCH 0x001F8000u
++#define SCRATCH_END 0x001FE000u
++
++#define PARTICLES 0x0007889Cu        /* sparks, flames, smoke: a linked list */
++#define PART_POSITION 0x18u
++#define PART_COLOR 0x31u
++#define PART_LIFE 0x37u              /* counts down; 255 stays */
++#define PART_SIZE 0x38u
++#define PART_ANGLE 0x3Cu             /* 4096ths of a turn */
++#define PART_BYTES 0x44u
++
++#define RAM_SIZE 0x200000u
++#define MAX_PASSES 8
++
++extern uint8_t* memory_get_ram_ptr(void);
++
++typedef struct {
++    int valid;
++    uint32_t mode, vblanks;
++    uint32_t text;                   /* the first packet not made by drawing */
++    uint8_t ram[RAM_SIZE];
++} State;
++
++typedef struct {
++    uint32_t object, joints;
++    uint8_t from[MAX_JOINTS * JOINT_SIZE], to[MAX_JOINTS * JOINT_SIZE];
++} Pose;
++
++/* Kept in memory that the runtime's helper processes see too. */
++typedef struct {
++    State state[2];
++    uint32_t older;                  /* which of them is k - 1 */
++    uint32_t turn;
++} Shared;
++
++static Shared* s_shared;
++static State* s_state[2];            /* k - 1 and k, before this turn */
++static uint32_t s_text;              /* this turn's; 0: still drawing */
++static uint32_t s_object[MAX_OBJECTS];  /* the same thing in both */
++static int s_objects;
++static Pose s_pose[MAX_OBJECTS];
++static int s_poses;                  /* -1: not worked out for these states */
++
++static uint32_t rd32(const uint8_t* ram, uint32_t a)
++{
++    uint32_t v;
++    memcpy(&v, ram + (a & 0x1FFFFCu), 4);
++    return v;
++}
++
++static void wr32(uint8_t* ram, uint32_t a, uint32_t v)
++{
++    memcpy(ram + (a & 0x1FFFFCu), &v, 4);
++}
++
++/* Part of the way from one value to the next; `turn` is the size of a full
++ * circle for angles, 0 for lengths. */
++static int32_t between(int32_t a, int32_t b, uint32_t alpha, uint32_t turn)
++{
++    int64_t d = (int64_t)b - a;
++    if (turn) {
++        d &= (int64_t)turn - 1;
++        if (d > turn / 2) d -= turn;
++    }
++    return (int32_t)(a + (d * (int64_t)alpha + 0x8000 >> 16));
++}
++
++static void move_word(uint8_t* ram, const State* a, const State* b,
++                      uint32_t at, uint32_t alpha, uint32_t turn)
++{
++    wr32(ram, at, (uint32_t)between((int32_t)rd32(a->ram, at),
++                                    (int32_t)rd32(b->ram, at), alpha, turn));
++}
++
++static int jumped(const State* a, const State* b, uint32_t at, int32_t max)
++{
++    for (int i = 0; i < 3; i++) {
++        const int64_t d = (int64_t)(int32_t)rd32(b->ram, at + 4 * i) -
++                          (int32_t)rd32(a->ram, at + 4 * i);
++        if (d > max || d < -max) return 1;
++    }
++    return 0;
++}
++
++static void move_halves(uint8_t* out, const uint8_t* a, const uint8_t* b,
++                        uint32_t count, uint32_t alpha)
++{
++    for (uint32_t i = 0; i < 2 * count; i += 2) {
++        int16_t from, to;
++        memcpy(&from, a + i, 2);
++        memcpy(&to, b + i, 2);
++        from = (int16_t)between(from, to, alpha, 0);
++        memcpy(out + i, &from, 2);
++    }
++}
++
++static void move_corners(uint8_t* ram, const State* a, const State* b,
++                         uint32_t object, uint32_t alpha)
++{
++    const uint32_t animation = rd32(b->ram, object + OBJ_ANIMATION);
++    const uint32_t model = rd32(b->ram, object + OBJ_MODEL);
++    if (!animation || !model || rd32(a->ram, object + OBJ_MODEL) != model) return;
++    const uint32_t count = rd32(b->ram, animation + ANIM_CORNERS);
++    const uint32_t at = rd32(b->ram, model + MODEL_CORNERS) & 0x1FFFFFu;
++    if (!count || !at || count > 4096 || at + 8 * count > RAM_SIZE ||
++        (rd32(a->ram, model + MODEL_CORNERS) & 0x1FFFFFu) != at)
++        return;
++    for (uint32_t i = at; i < at + 8 * count; i += 8)
++        move_halves(ram + i, a->ram + i, b->ram + i, 3, alpha);
++}
++
++static void move_object(uint8_t* ram, const State* a, const State* b,
++                        uint32_t object, uint32_t alpha)
++{
++    for (uint32_t i = 0; i < 12; i += 4) {
++        move_word(ram, a, b, object + OBJ_ANGLES + i, alpha, FULL_TURN);
++        move_word(ram, a, b, object + OBJ_POSITION + i, alpha, 0);
++        move_word(ram, a, b, object + OBJ_ANGLES_2 + i, alpha, FULL_TURN);
++        move_word(ram, a, b, object + OBJ_POSITION_2 + i, alpha, 0);
++        move_word(ram, a, b, object + OBJ_MATRIX + 20 + i, alpha, 0);
++    }
++    const uint32_t matrix = (object + OBJ_MATRIX) & 0x1FFFFFu;
++    move_halves(ram + matrix, a->ram + matrix, b->ram + matrix, 9, alpha);
++    move_corners(ram, a, b, object, alpha);
++}
++
++static void move_particles(uint8_t* ram, const State* a, const State* b, uint32_t alpha)
++{
++    uint32_t at = rd32(b->ram, PARTICLES) & 0x1FFFFFu;
++    for (int n = 0; at && at < RAM_SIZE - PART_BYTES && n < 4096;
++         n++, at = rd32(b->ram, at) & 0x1FFFFFu) {
++        const uint8_t *from = a->ram + at, *to = b->ram + at;
++        const uint8_t life = from[PART_LIFE];
++        if (to[PART_LIFE] != (life == 255 ? 255 : life - 1) || !to[PART_LIFE] ||
++            jumped(a, b, at + PART_POSITION, MAX_STEP))
++            continue;
++        for (uint32_t i = 0; i < 12; i += 4)
++            move_word(ram, a, b, at + PART_POSITION + i, alpha, 0);
++        for (uint32_t i = PART_COLOR; i < PART_COLOR + 3; i++)
++            ram[at + i] = (uint8_t)between(from[i], to[i], alpha, 0);
++        move_halves(ram + at + PART_SIZE, from + PART_SIZE, to + PART_SIZE, 1, alpha);
++        uint16_t angle[2];
++        memcpy(&angle[0], from + PART_ANGLE, 2);
++        memcpy(&angle[1], to + PART_ANGLE, 2);
++        angle[0] = (uint16_t)(between(angle[0], angle[1], alpha, 0x1000) & 0xFFF);
++        memcpy(ram + at + PART_ANGLE, angle, 2);
++    }
++}
++
++static void move_scene(uint8_t* ram, const State* a, const State* b, uint32_t alpha)
++{
++    for (int i = 0; i < s_objects; i++) move_object(ram, a, b, s_object[i], alpha);
++    move_particles(ram, a, b, alpha);
++}
++
++/* A cut to another view: the pictures in between show the new one. */
++static int camera_cut(const State* a, const State* b, uint32_t camera)
++{
++    if (jumped(a, b, camera + OBJ_POSITION, CAMERA_MAX_STEP)) return 1;
++    for (uint32_t i = 0; i < 12; i += 4) {
++        const int32_t turn = between(0, (int32_t)(rd32(b->ram, camera + OBJ_ANGLES + i) -
++                                                  rd32(a->ram, camera + OBJ_ANGLES + i)),
++                                     0x10000, FULL_TURN);
++        if (turn > CAMERA_MAX_TURN || turn < -CAMERA_MAX_TURN) return 1;
++    }
++    return 0;
++}
++
++/* Everything that is in the level in both states and didn't jump. */
++static void find_objects(const State* a, const State* b)
++{
++    static const uint32_t lists[2] = {OBJECTS, OBJECTS_2};
++    const uint32_t camera = rd32(b->ram, CAMERA) & 0x1FFFFFu;
++    s_objects = 0;
++    for (int l = 0; l < 2; l++) {
++        uint32_t at = rd32(b->ram, lists[l]) & 0x1FFFFFu;
++        for (int n = 0; at && at < RAM_SIZE - OBJ_SIZE && n < MAX_OBJECTS &&
++                        s_objects < MAX_OBJECTS;
++             n++, at = rd32(b->ram, at + OBJ_NEXT) & 0x1FFFFFu)
++            if (rd32(a->ram, at + OBJ_TYPE) == rd32(b->ram, at + OBJ_TYPE) &&
++                !jumped(a, b, at + OBJ_POSITION, MAX_STEP) &&
++                !(at == camera && camera_cut(a, b, at)))
++                s_object[s_objects++] = at;
++    }
++}
++
++static void call(CPUState* cpu, uint32_t function)
++{
++    const uint32_t back = cpu->gpr[31];
++    psx_dispatch_call(cpu, function, back);
++    cpu->gpr[31] = back;
++}
++
++/* The joints the game would draw an object with, in the state now in memory. */
++static uint32_t read_joints(CPUState* cpu, uint8_t* ram, uint32_t object, uint8_t* out)
++{
++    const uint32_t animation = rd32(ram, object + OBJ_ANIMATION);
++    if (!animation) return 0;
++    const uint32_t joints = rd32(ram, animation + ANIM_JOINTS);
++    if (!joints || joints > MAX_JOINTS) return 0;
++    uint32_t at = JOINTS;
++    if (!rd32(ram, animation + ANIM_PACKED) || rd32(ram, animation + ANIM_UNPACKED) == 1) {
++        at = rd32(ram, rd32(ram, animation + ANIM_TABLE) +
++                           4 * rd32(ram, object + OBJ_FRAME));
++    } else {
++        cpu->gpr[4] = object;
++        call(cpu, FN_JOINTS);
++    }
++    at &= 0x1FFFFFu;
++    if (!at || at + joints * JOINT_SIZE > RAM_SIZE) return 0;
++    memcpy(out, ram + at, joints * JOINT_SIZE);
++    return joints;
++}
++
++/* Work out how every animated object stands in both states. */
++static void read_poses(CPUState* cpu, uint8_t* ram, const State* a, const State* b)
++{
++    int n = 0;
++    find_objects(a, b);
++    memcpy(ram, b->ram, RAM_SIZE);
++    for (int i = 0; i < s_objects; i++) {
++        const uint32_t object = s_object[i];
++        if (rd32(a->ram, object + OBJ_MODEL) != rd32(b->ram, object + OBJ_MODEL)) continue;
++        s_pose[n].object = object;
++        s_pose[n].joints = read_joints(cpu, ram, object, s_pose[n].to);
++        if (s_pose[n].joints) n++;
++    }
++    memcpy(ram, a->ram, RAM_SIZE);
++    for (int i = 0; i < n; i++)
++        if (read_joints(cpu, ram, s_pose[i].object, s_pose[i].from) != s_pose[i].joints)
++            s_pose[i].joints = 0;
++    s_poses = n;
++}
++
++/* Give each object a private copy of its animation whose current frame is a
++ * ready-made set of joints, partway between the two states. */
++static void move_poses(uint8_t* ram, const State* b, uint32_t alpha)
++{
++    uint32_t at = SCRATCH;
++    for (int i = 0; i < s_poses; i++) {
++        const Pose* pose = &s_pose[i];
++        const uint32_t size = pose->joints * JOINT_SIZE;
++        if (!pose->joints || !memcmp(pose->from, pose->to, size)) continue;
++        if (at + ANIM_SIZE + 4 + size > SCRATCH_END) return;
++        const uint32_t animation = at, table = at + ANIM_SIZE, joints = table + 4;
++        memcpy(ram + animation,
++               b->ram + (rd32(b->ram, pose->object + OBJ_ANIMATION) & 0x1FFFFFu), ANIM_SIZE);
++        wr32(ram, animation + ANIM_PACKED, 0);
++        wr32(ram, animation + ANIM_TABLE, table - 4 * rd32(b->ram, pose->object + OBJ_FRAME));
++        wr32(ram, table, joints);
++        move_halves(ram + joints, pose->from, pose->to, size / 2, alpha);
++        wr32(ram, pose->object + OBJ_ANIMATION, animation);
++        at = joints + size;
++    }
++}
++
++/* Prompts and messages are not part of the drawing: scripts put them in the list
++ * right after it. Take them over from the game's own list. */
++static void add_text(uint8_t* ram, const State* b)
++{
++    const uint32_t list = rd32(b->ram, LIST) & 1;
++    const uint32_t from = b->text & 0x1FFFFFu;
++    const uint32_t to = rd32(b->ram, PACKETS + 4 * list) & 0x1FFFFFu;
++    if (!from || from >= to) return;
++    const uint32_t old = LISTS + LIST_BYTES * list;
++    const uint32_t new = LISTS + LIST_BYTES * (rd32(ram, LIST) & 1);
++    if (old == new) return;
++    for (uint32_t i = 0; i < LIST_BYTES; i += 4) {
++        const uint32_t first = rd32(b->ram, old + i) & 0xFFFFFFu;
++        uint32_t last = 0, at = first;
++        for (int n = 0; at >= from && at < to && n < 4096; n++) {
++            last = at;
++            at = rd32(b->ram, at) & 0xFFFFFFu;
++        }
++        if (!last) continue;
++        const uint32_t tag = rd32(ram, new + i);
++        wr32(ram, last, (rd32(ram, last) & 0xFF000000u) | (tag & 0xFFFFFFu));
++        wr32(ram, new + i, (tag & 0xFF000000u) | first);
++    }
++}
++
++/* The pass's own writes to video memory are taken back when it ends, so the
++ * game's flip still finds its page as it left it. */
++static void load_letters(CPUState* cpu, const uint8_t* ram)
++{
++    const uint32_t page = rd32(ram, LETTERS_PAGE) & 0x1FFFFFu;
++    const uint32_t bytes = LETTERS_W * LETTERS_H * 2;
++    if (!ram[LETTERS_NEW] || !page || page + bytes > RAM_SIZE) return;
++    cpu->write_word(0x1F801810u, 0xA0000000u);
++    cpu->write_word(0x1F801810u, (rd32(ram, LETTERS_AT) & 0xFFFFu) |
++                                 (rd32(ram, LETTERS_AT_Y) & 0xFFFFu) << 16);
++    cpu->write_word(0x1F801810u, LETTERS_H << 16 | LETTERS_W);
++    for (uint32_t i = 0; i < bytes; i += 4)
++        cpu->write_word(0x1F801810u, rd32(ram, page + i));
++}
++
++/* Runs the game's drawing code: a finished drawing list in RAM, nothing on the
++ * screen yet. This may run in a helper process, whose own variables are as old
++ * as it is: only what is shared counts. */
++static int build_between(CPUState* cpu, void* user, uint32_t alpha)
++{
++    static uint32_t posed_turn;
++    const Shared* shared = user;
++    uint8_t* ram = memory_get_ram_ptr();
++    const State* a = &shared->state[shared->older];
++    const State* b = &shared->state[shared->older ^ 1];
++    if (posed_turn != shared->turn) {
++        posed_turn = shared->turn;
++        s_poses = -1;
++    }
++    if (s_poses < 0) read_poses(cpu, ram, a, b);
++    pgxp_invalidate_all();           /* what it knew about the old contents */
++    memcpy(ram, b->ram, RAM_SIZE);
++    move_scene(ram, a, b, alpha);
++    move_poses(ram, b, alpha);
++    wr32(ram, VBLANKS, rd32(b->ram, LAST_VBLANKS) + (2 * alpha >> 16));
++
++    /* The game would swap the two pictures here. The list goes to the one that
++     * is about to be shown, where k - 1 was drawn, so leave that out. */
++    call(cpu, FN_VIEW_GLOBALS);
++    wr32(ram, STEPS_DUE, 0);
++    ram[LETTERS_NEW] = 0;            /* the flip after k loaded those */
++    call(cpu, FN_CLEAR_LIST);
++    call(cpu, FN_FADE);
++    wr32(ram, TURN_STARTED, 1);
++    call(cpu, rd32(ram, MODE_FUNCTIONS + 4 * b->mode));
++    add_text(ram, b);
++    call(cpu, FN_SWAP);
++    return 1;
++}
++
++static int draw_between(CPUState* cpu, void* user, uint32_t alpha)
++{
++    const uint8_t* ram = memory_get_ram_ptr();
++    if (!psx_mod_render_prepared(cpu, alpha) && !build_between(cpu, user, alpha)) return 0;
++
++    /* The game clears the picture and starts the list through its library, which
++     * waits for interrupts. None come here, so do both directly. */
++    const uint32_t env = DRAW_ENVS + 92 * (rd32(ram, PICTURE) & 1);
++    const uint32_t clear = rd32(ram, env + 24);
++    cpu->write_word(0x1F801814u, 0x04000002u);
++    load_letters(cpu, ram);
++    if (clear & 0xFF) {
++        cpu->write_word(0x1F801810u, 0x02000000u | clear >> 8);
++        cpu->write_word(0x1F801810u, rd32(ram, env));
++        cpu->write_word(0x1F801810u, rd32(ram, env + 4));
++    }
++    cpu->write_word(0x1F8010A0u, LISTS + LIST_BYTES * (rd32(ram, LIST) & 1) + LIST_BYTES - 4);
++    cpu->write_word(0x1F8010A4u, 0);
++    cpu->write_word(0x1F8010A8u, 0x01000401u);
++    return 1;
++}
++
++static void on_script_run(CPUState* cpu, uint32_t address)
++{
++    (void)cpu;
++    (void)address;
++    if (g_psx_render_pass_active || s_text) return;
++    const uint8_t* ram = memory_get_ram_ptr();
++    s_text = rd32(ram, PACKETS + 4 * (rd32(ram, LIST) & 1));
++}
++
++static void on_turn_end(CPUState* cpu, uint32_t address)
++{
++    (void)address;
++    if (g_psx_render_pass_active) return;
++    const uint8_t* ram = memory_get_ram_ptr();
++    const uint32_t mode = rd32(ram, MODE);
++    const uint32_t vblanks = rd32(ram, VBLANKS);
++
++    /* After a gap, a new level or a loaded game, video memory no longer holds
++     * what the older states draw with. */
++    State* old = s_state[0];
++    if (mode == 3 && s_state[0]->valid && s_state[1]->valid &&
++        s_state[0]->mode == 3 && s_state[1]->mode == 3 &&
++        s_state[1]->vblanks - s_state[0]->vblanks <= MAX_GAP &&
++        vblanks - s_state[1]->vblanks <= MAX_GAP) {
++        uint32_t alpha[MAX_PASSES];
++        /* The flip two refreshes after the last one shows the picture. A turn
++         * done within the first of them is one present earlier. */
++        const uint32_t wait = vblanks - rd32(ram, LAST_VBLANKS) <= 1 ? 2 : 1;
++        const uint32_t n = psx_mod_render_pass_plan(2, wait, alpha, MAX_PASSES);
++        const uint32_t shown = DISPLAY_ENVS + 20 * (~rd32(ram, PICTURE) & 1);
++        PSXModRenderPass pass = {sizeof pass, 0, 0, 0, 0, 0};
++        pass.x = (uint16_t)rd32(ram, shown);
++        pass.y = (uint16_t)(rd32(ram, shown) >> 16);
++        pass.w = (uint16_t)rd32(ram, shown + 4);
++        pass.h = (uint16_t)(rd32(ram, shown + 4) >> 16);
++        if (n) psx_mod_render_prepare(cpu, alpha, n, build_between, s_shared);
++        for (uint32_t i = 0; i < n; i++) {
++            pass.alpha_q16 = alpha[i];
++            psx_mod_render_pass(cpu, &pass, draw_between, s_shared);
++        }
++        psx_mod_render_prepare_end();
++    }
++    s_state[0] = s_state[1];
++    s_state[1] = old;
++    old->valid = 1;
++    old->mode = mode;
++    old->vblanks = vblanks;
++    old->text = s_text;
++    s_text = 0;
++    memcpy(old->ram, ram, RAM_SIZE);
++    s_shared->older ^= 1;
++    s_shared->turn++;
++}
++
++static void activate(void)
++{
++    char text[16] = "";
++    long rate = 60;
++    if (psx_mod_option_value(PKG, FEATURE, "rate", text, sizeof text) && text[0])
++        rate = strtol(text, NULL, 10);   /* "0" follows the screen */
++    if (rate != 0 && rate != 60 && rate != 120) rate = 60;
++    if (!s_shared) s_shared = psx_mod_render_shared(sizeof *s_shared);
++    if (!s_shared) return;
++    s_shared->older = 0;
++    s_shared->turn++;
++    for (int i = 0; i < 2; i++) {
++        s_state[i] = &s_shared->state[i];
++        s_state[i]->valid = 0;
++    }
++    psx_mod_set_frame_interpolation_source(PSX_MOD_FRAME_SOURCE_FLIP);
++    psx_mod_set_frame_interpolation_blend(PSX_MOD_FRAME_INTERPOLATION_HOLD);
++    psx_mod_set_frame_interpolation((uint32_t)rate);
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_smooth_motion_register)
++{
++    psx_mod_register_activation_plugin(PLUGIN, activate);
++    psx_mod_register_function_entry_plugin(PLUGIN, FN_SCRIPT_RUN, on_script_run);
++    psx_mod_register_function_entry_plugin(PLUGIN, FN_VIEW_GLOBALS, on_turn_end);
++}
 diff --git a/src/hp1_steady_rate.c b/src/hp1_steady_rate.c
 new file mode 100644
 index 0000000..86b368a
@@ -1270,4 +2113,70 @@ index 0000000..09d131d
 +PSX_MOD_CONSTRUCTOR(hp1_widescreen_register)
 +{
 +    psx_mod_register_activation_plugin("hp1.widescreen", activate);
++}
+diff --git a/src/pass_code.c b/src/pass_code.c
+new file mode 100644
+index 0000000..6da5372
+--- /dev/null
++++ b/src/pass_code.c
+@@ -0,0 +1,60 @@
++/* Runs US.GAM's code compiled for the pictures in between (CMakeLists.txt,
++ * psxrecomp/runtime/include/render_pass_code.h).
++ *
++ * The dispatch table is the generated one, with every function replaced by its
++ * second copy. Calls work as in the usual dispatch: a function sets cpu->pc and
++ * returns, and the loop here goes on from there. */
++#include "names.h"
++#include "render_pass_code.h"
++
++/* The generated file brings its own versions of these. */
++#undef psx_game_text_native_ok
++#define psx_game_address_in_text      pass_address_in_text
++#define psx_game_text_native_ok       pass_text_native_ok
++#define psx_game_text_native_ok_full  pass_text_native_ok_full
++#define psx_dispatch_game_compiled    pass_dispatch_compiled
++#define psx_game_is_function_entry    pass_is_function_entry
++#include "US.GAM_dispatch.c"
++
++extern int dirty_ram_dispatch(CPUState* cpu, uint32_t addr, uint32_t stop_addr);
++
++static void run(CPUState* cpu, uint32_t addr, uint32_t return_addr)
++{
++    const uint32_t sp = cpu->gpr[29];
++    for (;;) {
++        const PsxGameDispatchEntry* entry =
++            addr < 0x00800000u ? psx_game_find_entry(addr) : 0;
++        if (!entry) {
++            /* A BIOS call: it returns to its caller. */
++            const uint32_t back = cpu->gpr[31];
++            psx_dispatch_call_stock(cpu, addr, back);
++            cpu->pc = back;
++        } else if (dirty_ram_text_native_ok_ranges_from(
++                       &k_psx_game_code_ranges[entry->range_index].lo,
++                       entry->range_count, addr)) {
++            cpu->pc = entry->resume_pc;
++            entry->fn(cpu);
++            if (!cpu->pc) cpu->pc = cpu->gpr[31];
++        } else {
++            /* The code in memory isn't what was compiled: widescreen changes a
++             * constant, for one. Interpreted, as in the usual dispatch. */
++            cpu->pc = 0;
++            if (!dirty_ram_dispatch(cpu, addr, return_addr)) {
++                psx_render_pass_give_up();
++                return;
++            }
++            if (!cpu->pc) cpu->pc = cpu->gpr[31];
++        }
++        psx_render_pass_edge();
++        if (((cpu->pc ^ return_addr) & 0x1FFFFFFFu) == 0 && cpu->gpr[29] == sp) {
++            cpu->pc = 0;
++            return;
++        }
++        addr = cpu->pc;
++    }
++}
++
++__attribute__((constructor)) static void pass_code_register(void)
++{
++    g_psx_render_pass_code = run;
 +}

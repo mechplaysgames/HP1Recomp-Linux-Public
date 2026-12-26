@@ -50,6 +50,8 @@ cp -r build/assets/. "$OUT/assets/"
 cp build/bios/openbios.bin build/bios/OpenBIOS.LICENSE "$OUT/bios/"
 rm -rf "$OUT/mods/bundled"
 cp -r build/mods/bundled "$OUT/mods/"
+# An older game.toml stays next to the new one, for lines changed by hand.
+if [ -f "$OUT/game.toml" ] && ! cmp -s game.toml "$OUT/game.toml"; then mv -f "$OUT/game.toml" "$OUT/game.toml.old"; fi
 cp game.toml LICENSE THIRD_PARTY_NOTICES.md "$OUT/"
 cp docs/assets/hp1recomp-icon.png "$ROOT/docs/launcher.jpg" "$OUT/docs/"
 cp "$ROOT/README.md" "$OUT/"
