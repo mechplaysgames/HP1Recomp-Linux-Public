@@ -5,12 +5,13 @@
 # Usage: tools/build-linux.sh "/path/to/game.cue" [play-folder] [work-folder]
 #
 # The play folder (default: ./HP1Recomp-Linux) is what you run. Building into an
-# existing one updates it and keeps its saves, settings and texture packs.
+# existing one updates it and keeps its saves, settings and texture packs. The USA
+# and the European version each need a play folder of their own.
 # The packages it needs are listed in README.md.
 set -euo pipefail
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 ROOT=$(dirname "$HERE")
-CUE=$(readlink -f "${1:?Pass the path to your USA .cue file}")
+CUE=$(readlink -f "${1:?Pass the path to your .cue file}")
 OUT=$(readlink -m "${2:-HP1Recomp-Linux}")
 WORK=$(readlink -m "${3:-hp1-src}")
 COMMIT=4c37693bf81e2a2a9a5228f8b1e21c0528d71d38
@@ -26,16 +27,23 @@ git submodule update --init --recursive --force
 git -C psxrecomp clean -fdq runtime recompiler/src
 git -C psxrecomp apply "$HERE/patches/psxrecomp-linux.patch"
 git apply "$HERE/patches/hp1-linux.patch"
-rm -rf launcher
+rm -rf launcher disc.cmake
 cp -r "$ROOT/launcher" launcher
+# Which disc is it? For the European one this also moves the addresses.
+MAIN=$(python3 "$HERE/select_disc.py" "$CUE" "$WORK")
+if [ -f "$OUT/game.toml" ] && [ "$(grep -m1 '^id = ' "$OUT/game.toml")" != "$(grep -m1 '^id = ' game.toml)" ]; then
+  echo "$OUT has the game's other version in it. Name another play folder for this disc." >&2
+  exit 1
+fi
+# The 60 Hz switch would only be in the way in the USA version.
+[ "$MAIN" = EURO1.GAM ] || rm -rf mods/preloaded/packages/hp1.enhancement.sixty-hz
 
 # Translate the game's code from the disc to C, then compile it.
 cmake -S psxrecomp/recompiler -B psxrecomp/recompiler/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build psxrecomp/recompiler/build
 python3 psxrecomp/psxrecomp_cli.py generate --config game.toml --project-root . \
   --disc "$CUE" --no-aot-static --no-toolchain-download
-python3 tools/extract_us_gam.py disc/*.bin
-psxrecomp/recompiler/build/psxrecomp-game disc/US.GAM --ws-config game.toml --out-dir generated/secondary \
+psxrecomp/recompiler/build/psxrecomp-game "disc/$MAIN" --ws-config game.toml --out-dir generated/secondary \
   --runtime-code-segment kuseg --strict
 (cd psxrecomp && bash tools/regen_bios.sh --config bios/OpenBIOS.toml)
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSX_DEBUG_TOOLS=OFF

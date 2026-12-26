@@ -1,24 +1,35 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5062691..9d0d14d 100644
+index 5062691..57385d4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -16,7 +16,11 @@ endif()
+@@ -16,27 +16,55 @@ endif()
  set(PSX_RECOMP_UI ON CACHE BOOL "Build the recomp-ui launcher" FORCE)
  include("${PSXRECOMP_ROOT}/runtime/runtime.cmake")
  
++# The names on the USA disc. For another one, tools/select_disc.py of the Linux
++# repository writes disc.cmake.
++set(HP1_BOOT "SLUS_014.15")
++set(HP1_MAIN "US.GAM")
++set(HP1_TITLE "Harry Potter and the Sorcerer's Stone")
++include("${CMAKE_CURRENT_SOURCE_DIR}/disc.cmake" OPTIONAL)
++
 +# PGXP: lets the PGXP mod follow vertices from the projection to the draw
 +# packet. The game copies them through scratchpad memory, so without it no
 +# polygon is recognised and walls and floors keep warping.
  psxrecomp_add_game_runtime(psx-runtime
+-    WINDOW_TITLE "Harry Potter and the Sorcerer's Stone Recompiled"
 +    PGXP
-     WINDOW_TITLE "Harry Potter and the Sorcerer's Stone Recompiled"
++    WINDOW_TITLE "${HP1_TITLE} Recompiled"
      APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/psxrecomp.ico"
      LAUNCHER_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga"
-@@ -25,9 +29,22 @@ psxrecomp_add_game_runtime(psx-runtime
+     LAUNCHER_BRAND "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/brand_psx.tga"
+     DEFAULT_GAME_CONFIG_PATH "game.toml"
      MAX_PLAYERS 1
-     GEN_MARKER "generated/SLUS_014.15_dispatch.c"
-     GEN_FULL_GLOB "generated/SLUS_014.15_full_*.c"
+-    GEN_MARKER "generated/SLUS_014.15_dispatch.c"
+-    GEN_FULL_GLOB "generated/SLUS_014.15_full_*.c"
 -    PRELOADED_MODS_DIR "NONE"
++    GEN_MARKER "generated/${HP1_BOOT}_dispatch.c"
++    GEN_FULL_GLOB "generated/${HP1_BOOT}_full_*.c"
 +    PRELOADED_MODS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded"
  )
  
@@ -32,13 +43,30 @@ index 5062691..9d0d14d 100644
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_achievements.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_puffskeins.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_smooth_motion.c")
++if(HP1_EUROPE)
++    target_compile_definitions(psx-runtime PRIVATE HP1_EUROPE=1)
++    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_sixty_hz.c")
++endif()
 +
 +include("${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher.cmake")
 +
  # Phase 6: the boot EXE and guest-loaded US.GAM coexist as independent static
  # providers. Generated retail-derived C remains ignored. Reconfigure after
  # generating US.GAM with --runtime-code-segment kuseg.
-@@ -58,6 +75,34 @@ if(HP1_USGAM_GENERATED)
+ file(GLOB HP1_BOOT_GENERATED CONFIGURE_DEPENDS
+-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/SLUS_014.15_full_*.c"
+-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/SLUS_014.15_dispatch.c")
++    "${CMAKE_CURRENT_SOURCE_DIR}/generated/${HP1_BOOT}_full_*.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/generated/${HP1_BOOT}_dispatch.c")
+ file(GLOB HP1_USGAM_GENERATED CONFIGURE_DEPENDS
+-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/US.GAM_full_*.c"
+-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/US.GAM_dispatch.c")
++    "${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/${HP1_MAIN}_full_*.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/${HP1_MAIN}_dispatch.c")
+ 
+ if(HP1_USGAM_GENERATED)
+     set(_boot_dispatch_defs
+@@ -58,6 +86,35 @@ if(HP1_USGAM_GENERATED)
      target_sources(psx-runtime PRIVATE
          ${HP1_USGAM_GENERATED}
          "${CMAKE_CURRENT_SOURCE_DIR}/src/game_dispatch_composite.c")
@@ -46,11 +74,12 @@ index 5062691..9d0d14d 100644
 +    # US.GAM's code once more, without the guest's clock, for the pictures in
 +    # between (psxrecomp/runtime/include/render_pass_code.h).
 +    set(_pass_dir "${CMAKE_CURRENT_BINARY_DIR}/pass_code")
-+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/US.GAM_decls.h"
++    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/${HP1_MAIN}_decls.h"
 +        _pass_names REGEX "^void (func|psx_alias_body)_[0-9A-F]+\\(")
 +    list(TRANSFORM _pass_names REPLACE "^void ([A-Za-z0-9_]+).*"
 +        "#define \\1 pass_\\1\n")
 +    list(JOIN _pass_names "" _pass_names)
++    string(APPEND _pass_names "#define PASS_DISPATCH \"${HP1_MAIN}_dispatch.c\"\n")
 +    file(CONFIGURE OUTPUT "${_pass_dir}/names.h" CONTENT "${_pass_names}" @ONLY)
 +    set(_pass_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/pass_code.c")
 +    foreach(_shard IN LISTS HP1_USGAM_GENERATED)
@@ -59,7 +88,7 @@ index 5062691..9d0d14d 100644
 +            file(CONFIGURE OUTPUT "${_pass_dir}/pass_${_name}" @ONLY CONTENT
 +"#include \"names.h\"
 +#include \"render_pass_code.h\"
-+#include \"${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/US.GAM_decls.h\"
++#include \"${CMAKE_CURRENT_SOURCE_DIR}/generated/secondary/${HP1_MAIN}_decls.h\"
 +#include \"render_pass_decls.h\"
 +#include \"${_shard}\"
 +")
@@ -203,10 +232,10 @@ index fcf912c..fb448a2 100644
 +replacement = "0x016F482B"  # sltu t1,t3,t7
 diff --git a/mods/preloaded/packages/hp1.enhancement.achievements/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.achievements/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..f3aef2a
+index 0000000..33a7f68
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.achievements/1.0.0/manifest.toml
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,56 @@
 +format_version = 5
 +id = "hp1.enhancement.achievements"
 +version = "1.0.0"
@@ -218,6 +247,9 @@ index 0000000..f3aef2a
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "achievements"
@@ -262,10 +294,10 @@ index 0000000..f3aef2a
 +id = "hp1.notification-sounds"
 diff --git a/mods/preloaded/packages/hp1.enhancement.button-prompts/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.button-prompts/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..070234f
+index 0000000..32f04c7
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.button-prompts/1.0.0/manifest.toml
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,25 @@
 +format_version = 5
 +id = "hp1.enhancement.button-prompts"
 +version = "1.0.0"
@@ -277,6 +309,9 @@ index 0000000..070234f
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "button-prompts"
@@ -290,10 +325,10 @@ index 0000000..070234f
 +id = "hp1.button-prompts"
 diff --git a/mods/preloaded/packages/hp1.enhancement.hd-textures/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.hd-textures/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..8a240ba
+index 0000000..30d0969
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.hd-textures/1.0.0/manifest.toml
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,25 @@
 +format_version = 5
 +id = "hp1.enhancement.hd-textures"
 +version = "1.0.0"
@@ -305,6 +340,9 @@ index 0000000..8a240ba
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "hd-textures"
@@ -318,10 +356,10 @@ index 0000000..8a240ba
 +id = "hp1.hd-textures"
 diff --git a/mods/preloaded/packages/hp1.enhancement.puffskeins/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.puffskeins/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..80af883
+index 0000000..0433d8a
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.puffskeins/1.0.0/manifest.toml
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,37 @@
 +format_version = 5
 +id = "hp1.enhancement.puffskeins"
 +version = "1.0.0"
@@ -333,6 +371,9 @@ index 0000000..80af883
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "puffskein-range"
@@ -358,10 +399,10 @@ index 0000000..80af883
 +id = "hp1.puffskeins"
 diff --git a/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..634a00b
+index 0000000..6499cb8
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.right-stick-camera/1.0.0/manifest.toml
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,62 @@
 +format_version = 5
 +id = "hp1.enhancement.right-stick-camera"
 +version = "1.0.0"
@@ -373,6 +414,9 @@ index 0000000..634a00b
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "right-stick-camera"
@@ -421,12 +465,40 @@ index 0000000..634a00b
 +[[plugin]]
 +feature = "right-stick-camera"
 +id = "hp1.right-stick-camera"
+diff --git a/mods/preloaded/packages/hp1.enhancement.sixty-hz/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.sixty-hz/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..41e0a27
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.sixty-hz/1.0.0/manifest.toml
+@@ -0,0 +1,22 @@
++format_version = 5
++id = "hp1.enhancement.sixty-hz"
++version = "1.0.0"
++name = "Speed of the USA Version"
++author = "HP1Recomp Linux"
++description = "Runs the European game at 60 Hz instead of 50, as fast as the USA version. The picture keeps its full height."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLES-03662"
++
++[[feature]]
++id = "sixty-hz"
++name = "Speed of the USA Version"
++description = "The European game was made for 50 Hz televisions and runs a sixth slower. This runs it at 60 Hz, as in the USA."
++group = "Performance"
++default_enabled = false
++
++[[plugin]]
++feature = "sixty-hz"
++id = "hp1.sixty-hz"
 diff --git a/mods/preloaded/packages/hp1.enhancement.smooth-motion/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.smooth-motion/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..1fe1a90
+index 0000000..e352317
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.smooth-motion/1.0.0/manifest.toml
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,46 @@
 +format_version = 5
 +id = "hp1.enhancement.smooth-motion"
 +version = "1.0.0"
@@ -438,6 +510,9 @@ index 0000000..1fe1a90
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "smooth-motion"
@@ -472,10 +547,10 @@ index 0000000..1fe1a90
 +id = "hp1.smooth-motion"
 diff --git a/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..a6129c2
+index 0000000..eed73e0
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.steady-rate/1.0.0/manifest.toml
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,25 @@
 +format_version = 5
 +id = "hp1.enhancement.steady-rate"
 +version = "1.0.0"
@@ -487,6 +562,9 @@ index 0000000..a6129c2
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "steady-rate"
@@ -500,10 +578,10 @@ index 0000000..a6129c2
 +id = "hp1.steady-rate"
 diff --git a/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml
 new file mode 100644
-index 0000000..e111db7
+index 0000000..69b0ee1
 --- /dev/null
 +++ b/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,25 @@
 +format_version = 5
 +id = "hp1.enhancement.widescreen"
 +version = "1.0.0"
@@ -515,6 +593,9 @@ index 0000000..e111db7
 +
 +[[target]]
 +game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
 +
 +[[feature]]
 +id = "widescreen"
@@ -528,10 +609,10 @@ index 0000000..e111db7
 +id = "hp1.widescreen"
 diff --git a/src/hp1_achievements.c b/src/hp1_achievements.c
 new file mode 100644
-index 0000000..4e9fe81
+index 0000000..a68acf7
 --- /dev/null
 +++ b/src/hp1_achievements.c
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,263 @@
 +/* Achievements, quick saves and their sounds.
 + *
 + * The game keeps the story in one block of memory, which is also what it
@@ -540,6 +621,7 @@ index 0000000..4e9fe81
 + * for everything done before, so by default only what is reached while playing
 + * counts. What each flag means was read from the game's own
 + * level scripts and checked along a whole play-through. */
++#include "hp1_disc.h"
 +#include "mod_plugins.h"
 +
 +#include <stdint.h>
@@ -547,18 +629,18 @@ index 0000000..4e9fe81
 +
 +/* The level being played, "T1L<world>M<part>". World 0 is the title and the
 + * menus, 9 the Quidditch game in the menu. */
-+#define WORLD 0x8007B5DCu
-+#define PART  0x8007D338u
++#define WORLD HP1_AT(0x8007B5DCu)
++#define PART  HP1_AT(0x8007D338u)
 +
 +#define LAST_FIGHT (4u << 8 | 3u)
 +#define STORYBOOK  (1u << 8 | 7u)
 +
-+#define FLAGS       0x80082679u     /* bit n is in byte n / 8 */
-+#define CARDS       0x80082480u     /* wizard cards found, one byte */
-+#define PLACES      0x800827E8u     /* places seen, x 4096; the save screen's % */
-+#define BEANS       0x800827ECu     /* one count for each of four areas, x 4096 */
-+#define PLAY_TIME   0x80082970u     /* in 1/60 s */
-+#define OBJECTS     0x80078A18u     /* list of what is in the level now */
++#define FLAGS       HP1_AT(0x80082679u)     /* bit n is in byte n / 8 */
++#define CARDS       HP1_AT(0x80082480u)     /* wizard cards found, one byte */
++#define PLACES      HP1_AT(0x800827E8u)     /* places seen, x 4096; the save screen's % */
++#define BEANS       HP1_AT(0x800827ECu)     /* one count for each of four areas, x 4096 */
++#define PLAY_TIME   HP1_AT(0x80082970u)     /* game steps: 30 a second, 25 in Europe */
++#define OBJECTS     HP1_AT(0x80078A18u)     /* list of what is in the level now */
 +#define OBJECT_NEXT 0x0Cu
 +#define OBJECT_NAME 0x20u
 +
@@ -796,10 +878,10 @@ index 0000000..4e9fe81
 +}
 diff --git a/src/hp1_button_prompts.c b/src/hp1_button_prompts.c
 new file mode 100644
-index 0000000..78f5736
+index 0000000..2df7f89
 --- /dev/null
 +++ b/src/hp1_button_prompts.c
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,299 @@
 +/* Xbox button prompts. The game shows PlayStation buttons in three ways:
 + *
 + * - small pictures inside its text (20 x 14 texels, on a screen whose pixels
@@ -813,6 +895,7 @@ index 0000000..78f5736
 + * edited in the level's text, which is loaded afresh with every level. Buttons
 + * are matched by position, like the default controls: Cross is A, Circle B,
 + * Square X, Triangle Y. */
++#include "hp1_disc.h"
 +#include "mod_plugins.h"
 +
 +#include <math.h>
@@ -1020,9 +1103,9 @@ index 0000000..78f5736
 +
 +/* ---- the names typed out in the text --------------------------------------- */
 +
-+#define TEXT_TABLE_PTR 0x00079168u  /* -> pointers to the level's lines, which
++#define TEXT_TABLE_PTR HP1_AT(0x00079168u)  /* -> pointers to the level's lines, which
 +                                       follow the table; 16 bits a letter */
-+#define LEVEL_ID 0x00082404u
++#define LEVEL_ID HP1_AT(0x00082404u)
 +#define MAX_LINES 2048u
 +#define MAX_LETTERS 1024u
 +#define CHECK_EVERY 30u             /* VBlanks between looks at the same text */
@@ -1098,6 +1181,28 @@ index 0000000..78f5736
 +    psx_mod_register_activation_plugin(PLUGIN, activate);
 +    psx_mod_register_vblank_plugin(PLUGIN, on_vblank);
 +}
+diff --git a/src/hp1_disc.h b/src/hp1_disc.h
+new file mode 100644
+index 0000000..9f1373c
+--- /dev/null
++++ b/src/hp1_disc.h
+@@ -0,0 +1,16 @@
++#ifndef HP1_DISC_H
++#define HP1_DISC_H
++
++/* Addresses in these sources are those of the USA disc (SLUS-01415), written
++ * HP1_AT(address). The European disc (SLES-03662) has the same code and
++ * variables a little further along. tools/select_disc.py in the Linux
++ * repository moves the addresses in game.toml the same way. */
++#ifdef HP1_EUROPE
++#define HP1_AT(a) \
++    (((a) & 0x1FFFFFFFu) >= 0x0006AFF4u ? (a) + 0x1Cu : \
++     ((a) & 0x1FFFFFFFu) >= 0x0003105Cu ? (a) + 0x08u : (a))
++#else
++#define HP1_AT(a) (a)
++#endif
++
++#endif
 diff --git a/src/hp1_hd_textures.c b/src/hp1_hd_textures.c
 new file mode 100644
 index 0000000..d0a6ef6
@@ -1119,10 +1224,10 @@ index 0000000..d0a6ef6
 +}
 diff --git a/src/hp1_near_clip.c b/src/hp1_near_clip.c
 new file mode 100644
-index 0000000..1914e52
+index 0000000..aff56ed
 --- /dev/null
 +++ b/src/hp1_near_clip.c
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,71 @@
 +/* The game cuts walls and floors that reach behind the camera at its near
 + * plane, then checks which way the cut shape faces by its first three corners
 + * on the screen. When a corner lies just in front of that plane, the cut comes
@@ -1134,18 +1239,19 @@ index 0000000..1914e52
 +#include <stdint.h>
 +
 +#include "cpu_state.h"
++#include "hp1_disc.h"
 +#include "mod_plugins.h"
 +
 +/* The two routines that cut (level pieces and models) run the test with these
 + * return addresses, left by the last call before their loop. */
-+#define RA_LEVEL 0x0001D16Cu
-+#define RA_MODEL 0x0001C078u
++#define RA_LEVEL HP1_AT(0x0001D16Cu)
++#define RA_MODEL HP1_AT(0x0001C078u)
 +
 +/* The corners of the triangle being cut, x, y, z as int16. ODD is the one on
 + * its own side of the plane. $s1 points to the first corner drawn. */
-+#define ODD 0x0007A4A4u
-+#define SECOND 0x0007A4ACu
-+#define THIRD 0x0007A4B4u
++#define ODD HP1_AT(0x0007A4A4u)
++#define SECOND HP1_AT(0x0007A4ACu)
++#define THIRD HP1_AT(0x0007A4B4u)
 +
 +extern uint8_t* memory_get_ram_ptr(void);
 +
@@ -1195,14 +1301,15 @@ index 0000000..1914e52
 +}
 diff --git a/src/hp1_puffskeins.c b/src/hp1_puffskeins.c
 new file mode 100644
-index 0000000..da9d18f
+index 0000000..6a8d001
 --- /dev/null
 +++ b/src/hp1_puffskeins.c
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,98 @@
 +/* Puffskeins that notice Harry from further away. They come when Harry is
 + * within a distance their script keeps in a variable: a fixed part plus half
 + * their size, which grows with every bush they eat. The script only works it
 + * out again when that size changes, so it can be replaced between two runs. */
++#include "hp1_disc.h"
 +#include "mod_plugins.h"
 +
 +#include <stdint.h>
@@ -1211,9 +1318,9 @@ index 0000000..da9d18f
 +#define PKG     "hp1.enhancement.puffskeins"
 +#define FEATURE "puffskein-range"
 +
-+#define WORLD   0x8007B5DCu
-+#define PART    0x8007D338u
-+#define OBJECTS 0x80078A18u         /* list of what is in the level now */
++#define WORLD   HP1_AT(0x8007B5DCu)
++#define PART    HP1_AT(0x8007D338u)
++#define OBJECTS HP1_AT(0x80078A18u)         /* list of what is in the level now */
 +#define OBJECT_LOCALS 0x08u         /* the script's variables, one word each */
 +#define OBJECT_NEXT   0x0Cu
 +#define OBJECT_NAME   0x20u
@@ -1298,10 +1405,10 @@ index 0000000..da9d18f
 +}
 diff --git a/src/hp1_right_stick.c b/src/hp1_right_stick.c
 new file mode 100644
-index 0000000..26a3bba
+index 0000000..28bada5
 --- /dev/null
 +++ b/src/hp1_right_stick.c
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,241 @@
 +/* Right-stick camera. Stock HP1 turns the camera on L2/R2 at one speed and
 + * leaves the right stick unread.
 + *
@@ -1318,6 +1425,7 @@ index 0000000..26a3bba
 + * Tilting: the stick adds an angle to the camera's pitch between the end of one
 + * frame's drawing setup and the next run of the camera's script, which always
 + * sees its own value. It is active only while the script lets the player turn. */
++#include "hp1_disc.h"
 +#include "mod_plugins.h"
 +#include "cpu_state.h"
 +#include "psx_cycle_freeze.h"
@@ -1330,14 +1438,14 @@ index 0000000..26a3bba
 +#define FEATURE "right-stick-camera"
 +#define PLUGIN "hp1.right-stick-camera"
 +
-+#define FN_SCRIPT_RUN 0x00036EBCu   /* run one object's script, a0 = object */
-+#define FN_BITWISE_AND 0x00055ECCu
-+#define FN_TURN_LEFT 0x0003EE7Cu
-+#define FN_TURN_RIGHT 0x0003EEA8u
-+#define FN_VIEW_GLOBALS 0x000240D4u /* camera angles -> culling globals */
++#define FN_SCRIPT_RUN HP1_AT(0x00036EBCu)   /* run one object's script, a0 = object */
++#define FN_BITWISE_AND HP1_AT(0x00055ECCu)
++#define FN_TURN_LEFT HP1_AT(0x0003EE7Cu)
++#define FN_TURN_RIGHT HP1_AT(0x0003EEA8u)
++#define FN_VIEW_GLOBALS HP1_AT(0x000240D4u) /* camera angles -> culling globals */
 +
-+#define CAMERA_PTR 0x00078A0Cu
-+#define PAD1 0x00078D0Cu            /* status, id, buttons, rx, ry, lx, ly */
++#define CAMERA_PTR HP1_AT(0x00078A0Cu)
++#define PAD1 HP1_AT(0x00078D0Cu)            /* status, id, buttons, rx, ry, lx, ly */
 +#define OBJ_STACK 0x04u
 +#define OBJ_PITCH 0x24u             /* 4096ths of a turn, 12 fraction bits */
 +
@@ -1347,9 +1455,9 @@ index 0000000..26a3bba
 +
 +#define OP_BRANCH_IF 0x14u          /* follows the question in the normal view */
 +
-+#define STICK_LY 0x00078DD4u        /* the pad driver's left stick: axis * 64 */
-+#define STICK_LX 0x00078DD8u
-+#define STICK_LEVEL 0x00078D94u     /* 0..127, under 45 reads as centred */
++#define STICK_LY HP1_AT(0x00078DD4u)        /* the pad driver's left stick: axis * 64 */
++#define STICK_LX HP1_AT(0x00078DD8u)
++#define STICK_LEVEL HP1_AT(0x00078D94u)     /* 0..127, under 45 reads as centred */
 +#define STICK_LEVEL_MIN 45u
 +
 +#define DEAD_ZONE 0.10f
@@ -1542,12 +1650,34 @@ index 0000000..26a3bba
 +    psx_mod_register_function_entry_plugin(PLUGIN, FN_TURN_RIGHT, on_turn);
 +    psx_mod_register_function_entry_plugin(PLUGIN, FN_VIEW_GLOBALS, on_view_globals);
 +}
+diff --git a/src/hp1_sixty_hz.c b/src/hp1_sixty_hz.c
+new file mode 100644
+index 0000000..a5e605c
+--- /dev/null
++++ b/src/hp1_sixty_hz.c
+@@ -0,0 +1,16 @@
++/* The European HP1 is the USA game with the same step every second VBlank and
++ * no correction for 50 Hz, so it plays a sixth slower. 60 VBlanks a second
++ * bring the USA speed back. Of the numbers that were changed for 50 Hz, only
++ * three count time: two waits before a menu gives up and a one-second button
++ * hold. They get a sixth shorter. */
++#include "mod_plugins.h"
++
++static void activate(void)
++{
++    psx_mod_force_60hz();
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_sixty_hz_register)
++{
++    psx_mod_register_activation_plugin("hp1.sixty-hz", activate);
++}
 diff --git a/src/hp1_smooth_motion.c b/src/hp1_smooth_motion.c
 new file mode 100644
-index 0000000..0486454
+index 0000000..4148b84
 --- /dev/null
 +++ b/src/hp1_smooth_motion.c
-@@ -0,0 +1,524 @@
+@@ -0,0 +1,540 @@
 +/* More pictures per second. HP1 moves everything in steps of 1/30 s and draws
 + * once per step. The steps stay as they are; this draws the scene again between
 + * two of them, with the camera and everything that moves part of the way along.
@@ -1559,6 +1689,7 @@ index 0000000..0486454
 + * drawing code. Whatever can't be partway, such as text, is already as in k, so
 + * nothing shows, goes and shows again.
 + * The runtime's render passes undo everything but the picture (RENDER_PASSES.md). */
++#include "hp1_disc.h"
 +#include "mod_plugins.h"
 +#include "pgxp.h"
 +#include "cpu_state.h"
@@ -1573,38 +1704,38 @@ index 0000000..0486454
 +#define FEATURE "smooth-motion"
 +#define PLUGIN "hp1.smooth-motion"
 +
-+#define FN_VIEW_GLOBALS 0x000240D4u  /* the last thing a turn of play does */
++#define FN_VIEW_GLOBALS HP1_AT(0x000240D4u)  /* the last thing a turn of play does */
 +/* A turn starts with these, a look at the controllers and a step of the
 + * streamed sound. That last one can wait for the disc. */
-+#define FN_CLEAR_LIST 0x000140F0u
-+#define FN_FADE 0x0002A280u
-+#define TURN_STARTED 0x00077A48u
-+#define FN_SWAP 0x00011630u          /* swap the two pictures, without waiting */
-+#define MODE_FUNCTIONS 0x0006AFF4u
++#define FN_CLEAR_LIST HP1_AT(0x000140F0u)
++#define FN_FADE HP1_AT(0x0002A280u)
++#define TURN_STARTED HP1_AT(0x00077A48u)
++#define FN_SWAP HP1_AT(0x00011630u)          /* swap the two pictures, without waiting */
++#define MODE_FUNCTIONS HP1_AT(0x0006AFF4u)
 +
-+#define MODE 0x000775DCu             /* 3: play */
-+#define PICTURE 0x00077800u          /* which of the two is being drawn */
-+#define LIST 0x00077870u             /* which drawing list is being filled */
-+#define LISTS 0x0007F184u            /* two, of 1024 tags, the last one first */
++#define MODE HP1_AT(0x000775DCu)             /* 3: play */
++#define PICTURE HP1_AT(0x00077800u)          /* which of the two is being drawn */
++#define LIST HP1_AT(0x00077870u)             /* which drawing list is being filled */
++#define LISTS HP1_AT(0x0007F184u)            /* two, of 1024 tags, the last one first */
 +#define LIST_BYTES 0x1000u
-+#define PACKETS 0x00078E64u          /* two: the end of what each list draws */
++#define PACKETS HP1_AT(0x00078E64u)          /* two: the end of what each list draws */
 +/* Letters are drawn into a page in RAM when a text first needs them. The flip
 + * loads that page into video memory, which is after a pass has used it. */
-+#define LETTERS_NEW 0x00078A74u      /* a byte: the page has letters not loaded */
-+#define LETTERS_AT 0x00078A6Cu       /* its place in video memory: x */
-+#define LETTERS_AT_Y 0x00078A70u     /* and y */
-+#define LETTERS_PAGE 0x000789D0u     /* pointer to it */
++#define LETTERS_NEW HP1_AT(0x00078A74u)      /* a byte: the page has letters not loaded */
++#define LETTERS_AT HP1_AT(0x00078A6Cu)       /* its place in video memory: x */
++#define LETTERS_AT_Y HP1_AT(0x00078A70u)     /* and y */
++#define LETTERS_PAGE HP1_AT(0x000789D0u)     /* pointer to it */
 +#define LETTERS_W 0x30u
 +#define LETTERS_H 0xF8u
-+#define FN_SCRIPT_RUN 0x00036EBCu    /* first called when the drawing is done */
-+#define STEPS_DUE 0x00078AC8u        /* logic steps owed, 0x100 each */
-+#define VBLANKS 0x00078AE0u
-+#define LAST_VBLANKS 0x00078AD4u
-+#define DISPLAY_ENVS 0x00078BB4u     /* two DISPENV */
-+#define DRAW_ENVS 0x00078BF4u        /* two DRAWENV */
++#define FN_SCRIPT_RUN HP1_AT(0x00036EBCu)    /* first called when the drawing is done */
++#define STEPS_DUE HP1_AT(0x00078AC8u)        /* logic steps owed, 0x100 each */
++#define VBLANKS HP1_AT(0x00078AE0u)
++#define LAST_VBLANKS HP1_AT(0x00078AD4u)
++#define DISPLAY_ENVS HP1_AT(0x00078BB4u)     /* two DISPENV */
++#define DRAW_ENVS HP1_AT(0x00078BF4u)        /* two DRAWENV */
 +
-+#define OBJECTS 0x00078A18u          /* everything in the level, a linked list */
-+#define OBJECTS_2 0x00078A20u        /* and another */
++#define OBJECTS HP1_AT(0x00078A18u)          /* everything in the level, a linked list */
++#define OBJECTS_2 HP1_AT(0x00078A20u)        /* and another */
 +#define OBJ_NEXT 0x0Cu
 +#define OBJ_TYPE 0x20u
 +#define OBJ_ANGLES 0x24u             /* 4096ths of a turn, 12 fraction bits */
@@ -1618,7 +1749,7 @@ index 0000000..0486454
 +#define OBJ_SIZE 0x16Cu
 +#define FULL_TURN 0x1000000u
 +#define MAX_STEP 3000                /* farther in one step is a jump */
-+#define CAMERA 0x00078A0Cu           /* the object the view is seen from */
++#define CAMERA HP1_AT(0x00078A0Cu)           /* the object the view is seen from */
 +#define CAMERA_MAX_STEP 1200         /* in play it stays under 1000 */
 +#define CAMERA_MAX_TURN (200 << 12)  /* and turns less than 64 (6 degrees) */
 +#define MAX_GAP 8u                   /* refreshes between turns; more is loading */
@@ -1632,8 +1763,8 @@ index 0000000..0486454
 +#define ANIM_UNPACKED 0x2Cu
 +#define ANIM_SIZE 0x30u
 +#define MODEL_CORNERS 0x4Cu
-+#define FN_JOINTS 0x00022C2Cu        /* works out the joints of an object */
-+#define JOINTS 0x0007CCB8u
++#define FN_JOINTS HP1_AT(0x00022C2Cu)        /* works out the joints of an object */
++#define JOINTS HP1_AT(0x0007CCB8u)
 +#define JOINT_SIZE 24u               /* a 3x3 matrix and a position, int16 */
 +#define MAX_JOINTS 40u
 +#define MAX_OBJECTS 256
@@ -1642,7 +1773,7 @@ index 0000000..0486454
 +#define SCRATCH 0x001F8000u
 +#define SCRATCH_END 0x001FE000u
 +
-+#define PARTICLES 0x0007889Cu        /* sparks, flames, smoke: a linked list */
++#define PARTICLES HP1_AT(0x0007889Cu)        /* sparks, flames, smoke: a linked list */
 +#define PART_POSITION 0x18u
 +#define PART_COLOR 0x31u
 +#define PART_LIFE 0x37u              /* counts down; 255 stays */
@@ -1659,6 +1790,7 @@ index 0000000..0486454
 +    int valid;
 +    uint32_t mode, vblanks;
 +    uint32_t text;                   /* the first packet not made by drawing */
++    uint32_t drawn;                  /* VBLANKS when the drawing was done, 0: unknown */
 +    uint8_t ram[RAM_SIZE];
 +} State;
 +
@@ -1677,6 +1809,7 @@ index 0000000..0486454
 +static Shared* s_shared;
 +static State* s_state[2];            /* k - 1 and k, before this turn */
 +static uint32_t s_text;              /* this turn's; 0: still drawing */
++static uint32_t s_drawn;             /* and its VBLANKS */
 +static uint32_t s_object[MAX_OBJECTS];  /* the same thing in both */
 +static int s_objects;
 +static Pose s_pose[MAX_OBJECTS];
@@ -1935,6 +2068,17 @@ index 0000000..0486454
 +        cpu->write_word(0x1F801810u, rd32(ram, page + i));
 +}
 +
++/* The refresh count a picture is drawn at: waves move with it, and the button
++ * in a dialog blinks with bit 4. Dialogs are drawn last. When a refresh came
++ * while k - 1 was being drawn, its button already went by the later count. */
++static uint32_t vblanks_between(const State* b, uint32_t alpha)
++{
++    const uint32_t step = 2 * alpha >> 16;
++    const uint32_t start = rd32(b->ram, LAST_VBLANKS) + step;
++    if (b->drawn && ((start ^ (b->drawn + step)) & 0x10)) return b->drawn + step;
++    return start;
++}
++
 +/* Runs the game's drawing code: a finished drawing list in RAM, nothing on the
 + * screen yet. This may run in a helper process, whose own variables are as old
 + * as it is: only what is shared counts. */
@@ -1954,7 +2098,7 @@ index 0000000..0486454
 +    memcpy(ram, b->ram, RAM_SIZE);
 +    move_scene(ram, a, b, alpha);
 +    move_poses(ram, b, alpha);
-+    wr32(ram, VBLANKS, rd32(b->ram, LAST_VBLANKS) + (2 * alpha >> 16));
++    wr32(ram, VBLANKS, vblanks_between(b, alpha));
 +
 +    /* The game would swap the two pictures here. The list goes to the one that
 +     * is about to be shown, where k - 1 was drawn, so leave that out. */
@@ -1999,6 +2143,7 @@ index 0000000..0486454
 +    if (g_psx_render_pass_active || s_text) return;
 +    const uint8_t* ram = memory_get_ram_ptr();
 +    s_text = rd32(ram, PACKETS + 4 * (rd32(ram, LIST) & 1));
++    s_drawn = rd32(ram, VBLANKS);
 +}
 +
 +static void on_turn_end(CPUState* cpu, uint32_t address)
@@ -2040,7 +2185,8 @@ index 0000000..0486454
 +    old->mode = mode;
 +    old->vblanks = vblanks;
 +    old->text = s_text;
-+    s_text = 0;
++    old->drawn = s_drawn;
++    s_text = s_drawn = 0;
 +    memcpy(old->ram, ram, RAM_SIZE);
 +    s_shared->older ^= 1;
 +    s_shared->turn++;
@@ -2116,11 +2262,11 @@ index 0000000..09d131d
 +}
 diff --git a/src/pass_code.c b/src/pass_code.c
 new file mode 100644
-index 0000000..6da5372
+index 0000000..ac067e9
 --- /dev/null
 +++ b/src/pass_code.c
 @@ -0,0 +1,60 @@
-+/* Runs US.GAM's code compiled for the pictures in between (CMakeLists.txt,
++/* Runs the main program's code compiled for the pictures in between (CMakeLists.txt,
 + * psxrecomp/runtime/include/render_pass_code.h).
 + *
 + * The dispatch table is the generated one, with every function replaced by its
@@ -2136,7 +2282,7 @@ index 0000000..6da5372
 +#define psx_game_text_native_ok_full  pass_text_native_ok_full
 +#define psx_dispatch_game_compiled    pass_dispatch_compiled
 +#define psx_game_is_function_entry    pass_is_function_entry
-+#include "US.GAM_dispatch.c"
++#include PASS_DISPATCH
 +
 +extern int dirty_ram_dispatch(CPUState* cpu, uint32_t addr, uint32_t stop_addr);
 +

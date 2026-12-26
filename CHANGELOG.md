@@ -1,5 +1,22 @@
 # Changes
 
+## v0.3.0
+
+To update, run `git pull`, then `tools/build-linux.sh` again as the first time. Your saves, quick saves,
+settings and achievements stay. If you changed lines in `game.toml`, change them again: the old file is
+kept as `game.toml.old`.
+
+- The European disc works too: *Harry Potter and the Philosopher's Stone* in English, French and German
+  (SLES-03662). The build recognises your disc and makes that version, with its own title. The USA version
+  stays as it was
+- Only in the European version: **Speed of the USA version**, in the launcher under **Game**, runs it at
+  60 Hz instead of 50. Off by default
+- `make-textures.py --reuse` takes sharper textures from files you already have, also from the other
+  version's, so they take minutes instead of hours
+- The launcher says which version a wrong disc is, and which one it needs
+- With more than 30 pictures a second, the blinking continue button in dialogs no longer shows a moment too
+  long or too short
+
 ## v0.2.0
 
 To update, run `git pull`, then `tools/build-linux.sh` again as the first time. Your saves, quick saves,

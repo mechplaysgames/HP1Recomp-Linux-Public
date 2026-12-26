@@ -2,21 +2,40 @@
 
 ![The launcher: a candlelit vault with the Sorcerer's Stone](docs/launcher.jpg)
 
-A native Linux build of *Harry Potter and the Sorcerer's Stone* (PS1, USA, SLUS-01415).
-The game's own code was translated to C and compiled for x86-64 Linux, so there is no
-PS1 emulator to set up. It is a Linux build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp),
-which targets Windows.
+A native Linux build of *Harry Potter and the Sorcerer's Stone* (PS1, USA), which is called
+*Harry Potter and the Philosopher's Stone* in Europe. It builds from either disc. The game's own code
+was translated to C and compiled for x86-64 Linux, so there is no PS1 emulator to set up. It is a Linux
+build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp), which targets Windows.
 
 Added in this version: widescreen, a steady frame rate, smooth motion at 60 or 120 pictures a second,
 a right-stick camera, Xbox button prompts, sharper textures, quick saves, achievements, and a launcher
 where you turn all of this on and off.
 
-**You need your own USA disc** (`.cue` and `.bin`). This repository has no game code, artwork or
-disc data in it, only the changes and the scripts that build the game from your disc. There is no
-ready-made download either, because the built game contains code translated from the disc.
+**You need your own disc** (`.cue` and `.bin`), one of the two [below](#the-two-discs). This repository
+has no game code, artwork or disc data in it, only the changes and the scripts that build the game from
+your disc. There is no ready-made download either, because the built game contains code translated from the disc.
 
 This is a fan project. It is not made, approved or supported by Warner Bros., Electronic Arts,
 Argonaut Games or Sony. The names belong to their owners.
+
+## The two discs
+
+| Disc | Number | Languages |
+|---|---|---|
+| Harry Potter and the Sorcerer's Stone (USA) | SLUS-01415 | English, French, Spanish |
+| Harry Potter and the Philosopher's Stone (Europe) | SLES-03662 | English, French, German |
+
+The build recognises your disc, and you get the version that is on it, with its title and languages. The
+game it makes needs that disc. The other European discs, with other languages, don't work.
+
+With both discs, build each into a play folder of its own; the build refuses to mix them. Saves, quick
+saves and achievements don't carry over between the two versions.
+
+The European version was made for 50 Hz televisions: it runs a sixth slower and draws 25 pictures a second
+instead of 30. **Speed of the USA version**, in the launcher under **Game**, runs it at 60 Hz.
+
+It is off by default. With it on, the game was measured at 30 steps a second, as in the USA; the movies and
+the music keep their own speed either way.
 
 ## Build
 
@@ -33,18 +52,25 @@ Other distributions have the same packages under other names; only Ubuntu 24.04 
     tools/build-linux.sh "/path/to/your/game.cue"
 
 This downloads the exact upstream version used here, applies the two patches in `tools/patches`,
-translates the game's code from your disc, and puts everything in `HP1Recomp-Linux/`. It took about
-5 minutes on 4 cores. Running it again updates that folder and keeps your saves and settings.
+translates the game's code from your disc, and puts everything in the play folder, `HP1Recomp-Linux/`.
+To use another folder, name it after the disc. It took about 5 minutes on 4 cores. Running it again updates
+that folder and keeps your saves and settings.
 
 ### Sharper textures
 
     python3 -m venv venv && venv/bin/pip install -r tools/requirements-textures.txt
     venv/bin/python tools/make-textures.py "/path/to/your/game.cue" HP1Recomp-Linux/hd-textures
 
-This enlarges the 12,422 textures on your disc with Real-ESRGAN and writes one file per level (about
-780 MB in total). It uses the processor and takes hours; add `--gpu` to use the graphics card through Vulkan. You
-can stop it and start it again. `--levels T1L4M001` does one level (the library). Without these files
-the game keeps its original textures.
+This enlarges the 12,422 textures on your disc (12,414 on the European one) with Real-ESRGAN and writes one
+file per level (about 780 MB in total). It uses the processor and takes hours; add `--gpu` to use the
+graphics card through Vulkan. You can stop it and start it again. `--levels T1L4M001` does one level (the
+library). Without these files the game keeps its original textures.
+
+All but 12 of the European disc's textures are on the USA disc too. If you have the files for one version,
+the other's take minutes instead of hours (about 5 on 4 cores). Name the folder with the finished ones:
+
+    venv/bin/python tools/make-textures.py "/path/to/other/game.cue" Other-Folder/hd-textures \
+      --reuse HP1Recomp-Linux/hd-textures
 
 ## Play
 
@@ -85,11 +111,14 @@ With several connected, the one you use counts, also when you switch it on durin
 - **Steady Frame Rate** is on by default. The original console slowed from 30 to 20 fps in busy
   scenes. This gives the emulated processor twice the headroom, so those scenes hold 30 fps at the
   normal game speed. Turn it off under **Game**.
-- **Pictures a second** (under **Picture**) is 30 by default, as on the original console. 60, 120 or
+- **Speed of the USA version** (under **Game**, only in the European version) runs the game at 60 Hz
+  instead of 50, a fifth faster than the European original. It is off by default.
+- **Pictures a second** (under **Picture**) is 30 by default, as on the original console (25 in the
+  European version at 50 Hz). 60, 120 or
   **Match the screen** draw the scene again in between, with the camera, the characters, their
   animations and sparks partway to their next place. The game itself still runs its 30 steps a
-  second, so speed, jumps and the clock don't change. The gauges, button prompts and spell rings
-  still move 30 times a second, and movies keep their own rate. It needs the OpenGL renderer and a
+  second (or 25), so speed, jumps and the clock don't change. The gauges, button prompts and spell rings
+  still move once a step, and movies keep their own rate. It needs the OpenGL renderer and a
   faster computer. When there is no time for all the pictures, every second, third or fourth refresh of
   the screen gets one, so they stay evenly spaced, and the game keeps its speed. **Match the screen**
   looks most even: 120 pictures can't be spread evenly over a 144 Hz
@@ -141,6 +170,23 @@ In widescreen, the title and save menus, loading pictures and the opening movie 
 the original art has no more picture at the sides.
 
 ## Status
+
+### European version
+
+Tested with simulated input, on a computer without a graphics card. Nobody has played it through yet.
+
+- Language choice, a new game and the story intro. The menus and messages were read in English and German;
+  in French only the language choice was looked at.
+- All 54 levels open, with and without the 60 Hz switch in turn. Each was played for a few seconds, quick
+  saved and loaded.
+- Saving into a book and loading it again.
+- The troll, Fluffy and Quirrell's knights were beaten, up to the start of the last fight. That one, Devil's
+  Snare, the mine cart, the broom race, the chess and Quidditch start and react, but were not won.
+- Widescreen, right-stick camera, Xbox button prompts, smooth motion, sharper textures, quick saves and
+  achievements. How even the smooth motion looks was not measured on a graphics card.
+
+### USA version
+
 
 Played on Linux by a person from a new game to the credits, with an Xbox-style controller on an NVIDIA
 RTX 4090, in 16:9 at 4K with the sharper textures and steadier 3D shapes. The last part ran with

@@ -1,4 +1,4 @@
-# The Sorcerer's Stone launcher, on top of recomp-ui. The linker sends calls for
+# The launcher, on top of recomp-ui. The linker sends calls for
 # its front page to hp1_launcher.cpp, which can still call the original.
 target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hp1_launcher.cpp")
 target_link_options(psx-runtime PRIVATE

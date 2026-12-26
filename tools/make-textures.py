@@ -4,9 +4,11 @@
     python3 -m venv venv && venv/bin/pip install -r tools/requirements-textures.txt
     venv/bin/python tools/make-textures.py "/path/to/game.cue" [output-folder]
 
-Reads every level's textures from the USA disc (SLUS-01415), enlarges them four
-times with Real-ESRGAN, and writes one pack per level. It can be stopped and
-started again: finished textures are kept in the cache folder.
+Reads every level's textures from the USA disc (SLUS-01415) or the European one
+(SLES-03662), enlarges them four times with Real-ESRGAN, and writes one pack per
+level. It can be stopped and started again: finished textures are kept in the
+cache folder. The two discs share nearly all of their textures, so with packs
+made from the one, --reuse makes those for the other in minutes.
 
 The packs are made from the game's artwork. Keep them to yourself.
 
@@ -62,7 +64,8 @@ class Disc:
 
     def file(self, name, start=0, size=None):
         if name not in self.files:
-            sys.exit(f"{name} is not on this disc. The USA version (SLUS-01415) is needed.")
+            sys.exit(f"{name} is not on this disc. The USA version (SLUS-01415) or the European "
+                     "one (SLES-03662) is needed.")
         lba, length = self.files[name]
         size = length - start if size is None else size
         skip = start % 2048
@@ -135,9 +138,12 @@ def textures(wad):
                 continue
             px = clut.view("<u2")[px]
         if px.size:
-            key = hashlib.md5(px.tobytes() + struct.pack("<HH", *px.shape)).hexdigest()
-            out.setdefault(key, px.copy())
+            out.setdefault(texture_key(px), px.copy())
     return out
+
+
+def texture_key(px):
+    return hashlib.md5(px.tobytes() + struct.pack("<HH", *px.shape)).hexdigest()
 
 # ---- enlarging ---------------------------------------------------------------
 
@@ -282,6 +288,24 @@ def write_pack(path, items):
             f.write(struct.pack("<I", len(z)) + z)
     part.replace(path)
 
+
+def read_pack(path):
+    """The textures in a pack as (key, enlarged picture)."""
+    data = path.read_bytes()
+    if data[:8] != b"PSXHDT1\0":
+        sys.exit(f"{path} is not a texture pack")
+    count, n_layers, size, _, p = struct.unpack_from("<5I", data, 8)
+    head, p, layers = zlib.decompress(data[28 : 28 + p]), 28 + p, []
+    for _ in range(n_layers):
+        n, = struct.unpack_from("<I", data, p)
+        d = np.frombuffer(zlib.decompress(data[p + 4 : p + 4 + n]), np.uint8).reshape(size, size, 4)
+        layers.append(np.cumsum(d, 1, np.uint8))
+        p += 4 + n
+    for i in range(count):
+        w, h, layer, x, y, _, offset = struct.unpack_from("<6HI", head, 16 * i)
+        px = np.frombuffer(head, "<u2", w * h, 16 * count + 2 * offset).reshape(h, w)
+        yield texture_key(px), layers[layer][y : y + 4 * h, x : x + 4 * w]
+
 # ---- main --------------------------------------------------------------------
 
 def get_model(folder):
@@ -308,9 +332,10 @@ def save(path, img):
 
 def main():
     a = argparse.ArgumentParser(description="Makes the sharper texture packs from your own disc.")
-    a.add_argument("disc", help=".cue (or .bin) of the USA disc")
+    a.add_argument("disc", help=".cue (or .bin) of your disc")
     a.add_argument("out", nargs="?", default="hd-textures", help="output folder (default: hd-textures)")
     a.add_argument("--cache", default=None, help="folder for finished textures (default: <out>-cache)")
+    a.add_argument("--reuse", metavar="FOLDER", help="take textures from finished packs, also those of the other disc")
     a.add_argument("--levels", nargs="*", help="only these levels, such as T1L4M001")
     a.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a.add_argument("--gpu", action="store_true", help="enlarge on the graphics card through Vulkan")
@@ -324,10 +349,22 @@ def main():
         if a.levels and name not in a.levels:
             continue
         t = textures(wad)
+        if not t:                                    # the sounds are kept as a level too
+            continue
         packs[name] = list(t)
         unique.update((k, v) for k, v in t.items() if k not in unique)
     if not packs:
         sys.exit("No levels found")
+    if a.reuse:
+        ready = sorted(Path(a.reuse).glob("*.hdt"))
+        if not ready:
+            sys.exit(f"No texture packs (.hdt) in {a.reuse}")
+        print(f"Taking textures from {len(ready)} finished packs", flush=True)
+        for pack in ready:
+            for k, img in read_pack(pack):
+                # The closed eyes were mixed with the open ones, so they are made anew.
+                if k in unique and k != CLOSED and not (cache / f"{k}.png").exists():
+                    save(cache / f"{k}.png", img)
     todo = [(k, v) for k, v in unique.items() if not (cache / f"{k}.png").exists()]
     print(f"{len(packs)} levels, {len(unique)} textures, {len(todo)} to enlarge", flush=True)
     if todo:

@@ -1,4 +1,4 @@
-// The Sorcerer's Stone launcher: the window the game opens with.
+// The Philosopher's or Sorcerer's Stone launcher: the window the game opens with.
 //
 // It takes the place of recomp-ui's own front page. The linker sends the calls
 // for launcher_backend_run() here (see launcher.cmake), so everything around it
@@ -46,6 +46,20 @@ int hp1_achievement_count(void);
 }
 
 namespace {
+
+// ---- the disc this was built from --------------------------------------------
+
+#ifdef HP1_EUROPE
+constexpr bool EUROPE = true;
+constexpr char SUBTITLE[] = "and the Philosopher\xE2\x80\x99s Stone";
+constexpr char THIS_DISC[] = "European version", OTHER_DISC[] = "USA version";
+constexpr char THIS_SERIAL[] = "SLES-03662", OTHER_SERIAL[] = "SLUS-01415";
+#else
+constexpr bool EUROPE = false;
+constexpr char SUBTITLE[] = "and the Sorcerer\xE2\x80\x99s Stone";
+constexpr char THIS_DISC[] = "USA version", OTHER_DISC[] = "European version";
+constexpr char THIS_SERIAL[] = "SLUS-01415", OTHER_SERIAL[] = "SLES-03662";
+#endif
 
 // ---- look -------------------------------------------------------------------
 
@@ -269,6 +283,8 @@ const char* const PAGE_NAMES[PAGES + 1] = {"", "Picture", "Game", "Controls", "S
 
 enum HomeItem { H_PLAY, H_PICTURE, H_GAME, H_CONTROLS, H_SOUND, H_EXTRAS, H_QUIT, HOME_ITEMS };
 
+const char* const SIXTY_HZ = "hp1.enhancement.sixty-hz";     // only in the European build
+
 struct Improvement { const char *package, *feature; };
 const Improvement IMPROVEMENTS[CANDLES] = {
     {"hp1.enhancement.widescreen", "widescreen"},
@@ -383,6 +399,13 @@ struct Launcher {
         return nullptr;
     }
 
+    // The European game runs at 50 Hz, which makes 25 pictures a second, unless
+    // it is set to run at the USA version's speed.
+    int pictures() const {
+        const RecompLauncherCModFeature* f = EUROPE ? feature(SIXTY_HZ, "sixty-hz") : nullptr;
+        return !EUROPE || (f && f->enabled) ? 30 : 25;
+    }
+
     void check_mods(int ok) {
         const char* e = m->mods->last_error ? m->mods->last_error(m->mods->ctx) : nullptr;
         if (!ok) say(e && e[0] ? e : "That setting could not be changed.");
@@ -445,16 +468,17 @@ struct Launcher {
         const char* const id = "smooth-motion";
         const RecompLauncherCModFeature* f = feature(package, id);
         if (!f || !m->mods->feature_option_get) return;
+        const std::string original = std::to_string(pictures());
         static const struct { const char *rate, *label; } RATES[] = {
-            {"", "30"}, {"60", "60"}, {"120", "120"}, {"0", "Match the screen"}};
+            {"", ""}, {"60", "60"}, {"120", "120"}, {"0", "Match the screen"}};
         const int count = (int)std::size(RATES);
         int now = 0;
         RecompLauncherCModOption o{};
         if (f->enabled && m->mods->feature_option_get(m->mods->ctx, package, id, 0, &o))
             for (int i = 1; i < count; i++)
                 if (!std::strcmp(o.value, RATES[i].rate)) now = i;
-        choice("Pictures a second", RATES[now].label,
-               "The game draws 30. More is smoother at the same speed, but needs a faster computer. Match the screen looks most even.",
+        choice("Pictures a second", now ? RATES[now].label : original,
+               "The game draws " + original + ". More is smoother at the same speed, but needs a faster computer. Match the screen looks most even.",
                [=, this](int dir) {
                    const int next = (now + dir + count) % count;
                    int ok = m->mods->feature_enable(m->mods->ctx, package, id, next != 0);
@@ -559,8 +583,12 @@ struct Launcher {
             break;
         }
         case GAME:
+            if (EUROPE)
+                add_feature(SIXTY_HZ, "sixty-hz", "Speed of the USA version",
+                            "The European game was made for 50 Hz televisions and runs a sixth slower. This runs it at 60, as in the USA.");
             add_feature("hp1.enhancement.steady-rate", "steady-rate", "Steady frame rate",
-                        "Holds 30 frames a second in fights and outdoors, where the PlayStation slowed down.");
+                        pictures() == 30 ? "Holds 30 frames a second in fights and outdoors, where the PlayStation slowed down."
+                                         : "Holds 25 frames a second in fights and outdoors, where the PlayStation slowed down.");
             add_feature("hp1.enhancement.puffskeins", "puffskein-range", "Attentive Puffskeins",
                         "The Puffskeins in the forest notice Harry from further away, so they are easier to lead.");
             add_option("hp1.enhancement.puffskeins", "puffskein-range", "range", "Puffskein range",
@@ -724,7 +752,7 @@ struct Launcher {
         return true;
     }
 
-    void pick_disc() {
+    void pick_disc(const std::string& why = "") {
         if (picked != -2) return;
         picked = -3;
         std::snprintf(picked_path, sizeof picked_path, "%s", m->rom_full);
@@ -732,7 +760,7 @@ struct Launcher {
             static const char* const patterns[] = {"*.cue"};
             picked = launcher_try_pick_file("Choose your disc's .cue file", patterns, 1, "Disc image", picked_path, sizeof picked_path);
         });
-        say("Choose the .cue file in the window that opened.", 60);
+        say(why + "Choose the .cue file in the window that opened.", 60);
     }
 
     void poll_picker() {
@@ -751,11 +779,22 @@ struct Launcher {
                     std::fclose(f);
                 }
             }
-            say(disc_ok() ? "Disc verified." : "That disc is not the USA version this port was made for.");
-        } else if (r < 0) say("No file window is available here. The classic launcher can browse for the disc.", 8);
+            say(disc_ok() ? "Disc verified." : wrong_disc(), 8);
+        } else if (r < 0)
+            say((m->rom_present && !disc_ok() ? wrong_disc() + " " : "") +
+                "No file window is available here. The classic launcher can browse for the disc.", 12);
     }
 
     bool disc_ok() const { return launcher_model_can_launch(m); }
+
+    // The disc in the settings is the game's other version.
+    bool other_disc() const { return m->rom_present && !std::strcmp(m->verify.serial, OTHER_SERIAL); }
+
+    std::string wrong_disc() const {
+        if (other_disc())
+            return std::string("That is the ") + OTHER_DISC + ". This game was built from the " + THIS_DISC + " and needs that disc.";
+        return std::string("That disc can't be used. This game needs the ") + THIS_DISC + " (" + THIS_SERIAL + ").";
+    }
 
     bool save_mods() {
         const char* disc = launcher_model_effective_rom_path(m);
@@ -765,8 +804,7 @@ struct Launcher {
     void play() {
         if (starting >= 0) return;
         if (!disc_ok()) {
-            say(m->rom_present ? "This disc can't be used. The port needs the USA version." : "First choose your game disc.");
-            pick_disc();
+            pick_disc(m->rom_present ? wrong_disc() + " " : "");
             return;
         }
         starting = time;
@@ -1050,7 +1088,7 @@ struct Launcher {
         float y = std::max(44 * u, h * 0.115f);
         gilded(title, 82, x - 3 * u, y, fade(IM_COL32(255, 240, 206, 255), a), fade(IM_COL32(222, 158, 74, 255), a), "Harry Potter");
         gilded(title2, 37, x, y + 84 * u, fade(IM_COL32(246, 228, 190, 255), a), fade(IM_COL32(206, 158, 92, 255), a),
-               "and the Sorcerer\xE2\x80\x99s Stone");
+               SUBTITLE);
 
         static const char* const names[HOME_ITEMS] = {"Play", "Picture", "Game", "Controls", "Sound", "Extras", "Quit"};
         y += 172 * u;
@@ -1230,7 +1268,8 @@ struct Launcher {
         if (page != HOME) return;
         std::vector<std::pair<std::string, bool>> facts;
         const bool ok = disc_ok();
-        facts.push_back({ok ? "Disc verified" : m->rom_present ? "This disc can\xE2\x80\x99t be used" : "No disc yet", ok});
+        facts.push_back({ok ? "Disc verified" : other_disc() ? std::string("This is the ") + OTHER_DISC + "\xE2\x80\x99s disc"
+                            : m->rom_present ? "This disc can\xE2\x80\x99t be used" : "No disc yet", ok});
         if (m->s.player_src[0] == 2) {
             bool here = false;
             for (int i = 0; i < pad_count; i++) here = here || !std::strcmp(pads[i].guid, m->s.player_gamepad_guid[0]);
