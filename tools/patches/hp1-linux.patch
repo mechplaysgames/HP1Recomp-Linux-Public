@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5062691..57385d4 100644
+index 5062691..180216b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -16,27 +16,55 @@ endif()
@@ -19,7 +19,7 @@ index 5062691..57385d4 100644
  psxrecomp_add_game_runtime(psx-runtime
 -    WINDOW_TITLE "Harry Potter and the Sorcerer's Stone Recompiled"
 +    PGXP
-+    WINDOW_TITLE "${HP1_TITLE} Recompiled"
++    WINDOW_TITLE "${HP1_TITLE} YOL Edition"
      APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/psxrecomp.ico"
      LAUNCHER_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga"
      LAUNCHER_BRAND "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/brand_psx.tga"
@@ -103,10 +103,10 @@ index 5062691..57385d4 100644
      message(WARNING
          "US.GAM native provider is absent; runtime retains interpreted fallback. "
 diff --git a/game.toml b/game.toml
-index fcf912c..fb448a2 100644
+index fcf912c..87e1a3f 100644
 --- a/game.toml
 +++ b/game.toml
-@@ -35,6 +35,9 @@ known_crc32 = [
+@@ -35,14 +35,24 @@ known_crc32 = [
  seeds = "seeds/hp1-boot-jal.txt"
  out_dir = "generated"
  strict = true
@@ -115,8 +115,10 @@ index fcf912c..fb448a2 100644
 +mod_function_entry_funcs = ["0x00036EBC", "0x00055ECC", "0x0003EE7C", "0x0003EEA8", "0x000240D4"]
  
  [runtime]
- window_title = "Harry Potter and the Sorcerer's Stone Recompiled"
-@@ -43,6 +46,13 @@ overlay_cache = true
+-window_title = "Harry Potter and the Sorcerer's Stone Recompiled"
++window_title = "Harry Potter and the Sorcerer's Stone YOL Edition"
+ memcard_dir = "saves"
+ overlay_cache = true
  
  [video]
  renderer = "opengl"

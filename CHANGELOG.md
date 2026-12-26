@@ -1,5 +1,12 @@
 # Changes
 
+## v0.3.1
+
+A new name: *Harry Potter and the Sorcerer's Stone YOL Edition*, and *Harry Potter and the Philosopher's
+Stone YOL Edition* from the European disc. YOL is short for Year of Linux. The launcher, the window title and
+the README have it; the game itself, its folders and this address stay as they were. If you have v0.3.0, there
+is nothing else new.
+
 ## v0.3.0
 
 To update, run `git pull`, then `tools/build-linux.sh` again as the first time. Your saves, quick saves,

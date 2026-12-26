@@ -1,11 +1,11 @@
-# HP1Recomp for Linux
+# Harry Potter and the Sorcerer's Stone YOL Edition
 
 ![The launcher: a candlelit vault with the Sorcerer's Stone](docs/launcher.jpg)
 
-A native Linux build of *Harry Potter and the Sorcerer's Stone* (PS1, USA), which is called
-*Harry Potter and the Philosopher's Stone* in Europe. It builds from either disc. The game's own code
-was translated to C and compiled for x86-64 Linux, so there is no PS1 emulator to set up. It is a Linux
-build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp), which targets Windows.
+YOL is short for Year of Linux. This is a native Linux build of *Harry Potter and the Sorcerer's Stone*
+(PS1, USA). From the European disc it makes *Harry Potter and the Philosopher's Stone YOL Edition*. The
+game's own code was translated to C and compiled for x86-64 Linux, so there is no PS1 emulator to set up.
+It is a Linux build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp), which targets Windows.
 
 Added in this version: widescreen, a steady frame rate, smooth motion at 60 or 120 pictures a second,
 a right-stick camera, Xbox button prompts, sharper textures, quick saves, achievements, and a launcher

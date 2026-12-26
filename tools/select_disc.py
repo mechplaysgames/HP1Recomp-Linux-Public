@@ -118,7 +118,7 @@ def config_for_europe(text):
     for key in ("md5", "sha1", "crc32"):
         put(rf'^known_{key} = \[[^\]]*\]', f'known_{key} = ["{e[key]}"]')
     put(r'^seeds = .*$', 'seeds = "seeds/hp1-boot-disc.txt"')
-    put(r'^window_title = .*$', f'window_title = "{e["name"]} Recompiled"')
+    put(r'^window_title = .*$', f'window_title = "{e["name"]} YOL Edition"')
     put(r'^required_disc_fp = .*\n', "")
     return text
 

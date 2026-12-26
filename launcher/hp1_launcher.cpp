@@ -52,11 +52,13 @@ namespace {
 #ifdef HP1_EUROPE
 constexpr bool EUROPE = true;
 constexpr char SUBTITLE[] = "and the Philosopher\xE2\x80\x99s Stone";
+constexpr char WINDOW_TITLE[] = "Harry Potter and the Philosopher's Stone YOL Edition - Launcher";
 constexpr char THIS_DISC[] = "European version", OTHER_DISC[] = "USA version";
 constexpr char THIS_SERIAL[] = "SLES-03662", OTHER_SERIAL[] = "SLUS-01415";
 #else
 constexpr bool EUROPE = false;
 constexpr char SUBTITLE[] = "and the Sorcerer\xE2\x80\x99s Stone";
+constexpr char WINDOW_TITLE[] = "Harry Potter and the Sorcerer's Stone YOL Edition - Launcher";
 constexpr char THIS_DISC[] = "USA version", OTHER_DISC[] = "European version";
 constexpr char THIS_SERIAL[] = "SLUS-01415", OTHER_SERIAL[] = "SLES-03662";
 #endif
@@ -1089,9 +1091,11 @@ struct Launcher {
         gilded(title, 82, x - 3 * u, y, fade(IM_COL32(255, 240, 206, 255), a), fade(IM_COL32(222, 158, 74, 255), a), "Harry Potter");
         gilded(title2, 37, x, y + 84 * u, fade(IM_COL32(246, 228, 190, 255), a), fade(IM_COL32(206, 158, 92, 255), a),
                SUBTITLE);
+        gilded(title2, 28, x, y + 127 * u, fade(IM_COL32(246, 228, 190, 255), a), fade(IM_COL32(206, 158, 92, 255), a),
+               "YOL Edition (Year of Linux)");
 
         static const char* const names[HOME_ITEMS] = {"Play", "Picture", "Game", "Controls", "Sound", "Extras", "Quit"};
-        y += 172 * u;
+        y += 184 * u;
         const float step = std::clamp((h - y - 96 * u) / (HOME_ITEMS + 0.35f), 38 * u, 52 * u);
         for (int i = 0; i < HOME_ITEMS; i++) {
             const float size = i == H_PLAY ? 46.0f : 31.0f, line = i == H_PLAY ? step * 1.35f : step;
@@ -1488,6 +1492,7 @@ void __wrap_launcher_platform_present(LauncherPlatform* p) {
 }
 
 LngAction __wrap_launcher_backend_run(LauncherPlatform* p, LauncherModel* m, const LauncherTheme*) {
+    if (!m->in_session) SDL_SetWindowTitle(SDL_GL_GetCurrentWindow(), WINDOW_TITLE);
     const char* const classic = std::getenv("HP1_CLASSIC_LAUNCHER");
     if (m->in_session || m->setup_wizard_open || (classic && classic[0] == '1')) return standard(p, m);
 
