@@ -5,6 +5,7 @@
 *.iso
 *.img
 *.hdt
+*.hdp
 *.mcd
 *.pst
 SLUS_*

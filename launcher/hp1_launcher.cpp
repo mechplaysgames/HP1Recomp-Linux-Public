@@ -18,6 +18,7 @@
 #include "launcher_model.h"
 #include "launcher_platform.h"
 #include "launcher_theme.h"
+#include "launcher_update.h"
 
 #include "backends/imgui_impl_opengl3.h"
 #include "imgui.h"
@@ -37,6 +38,10 @@
 #include <thread>
 #include <vector>
 
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 extern "C" {
 LngAction __real_launcher_backend_run(LauncherPlatform*, LauncherModel*, const LauncherTheme*);
 LngAction __wrap_launcher_backend_run(LauncherPlatform*, LauncherModel*, const LauncherTheme*);
@@ -53,15 +58,30 @@ namespace {
 constexpr bool EUROPE = true;
 constexpr char SUBTITLE[] = "and the Philosopher\xE2\x80\x99s Stone";
 constexpr char WINDOW_TITLE[] = "Harry Potter and the Philosopher's Stone YOL Edition - Launcher";
-constexpr char THIS_DISC[] = "European version", OTHER_DISC[] = "USA version";
-constexpr char THIS_SERIAL[] = "SLES-03662", OTHER_SERIAL[] = "SLUS-01415";
+constexpr char THIS_SERIAL[] = HP1_EUROPE;
 #else
 constexpr bool EUROPE = false;
 constexpr char SUBTITLE[] = "and the Sorcerer\xE2\x80\x99s Stone";
 constexpr char WINDOW_TITLE[] = "Harry Potter and the Sorcerer's Stone YOL Edition - Launcher";
-constexpr char THIS_DISC[] = "USA version", OTHER_DISC[] = "European version";
-constexpr char THIS_SERIAL[] = "SLUS-01415", OTHER_SERIAL[] = "SLES-03662";
+constexpr char THIS_SERIAL[] = "SLUS-01415";
 #endif
+
+// The discs of this game that can be built, by number.
+struct Version { const char *serial, *name; };
+constexpr Version VERSIONS[] = {
+    {"SLUS-01415", "USA version"},
+    {"SLES-03662", "European version in English, French and German"},
+    {"SLES-03663", "European version in Spanish, Italian and Portuguese"},
+    {"SLES-03664", "European version in Swedish, Norwegian and Finnish"},
+    {"SLES-03665", "European version in English, Dutch and Danish"},
+};
+
+// Its name, or null for any other disc.
+const char* version_name(const char* serial) {
+    for (const Version& v : VERSIONS)
+        if (!std::strcmp(v.serial, serial)) return v.name;
+    return nullptr;
+}
 
 // ---- look -------------------------------------------------------------------
 
@@ -159,10 +179,12 @@ struct Gl {
     }
 };
 
-std::string asset(const char* name) {
+std::string folder() {
     const char* base = SDL_GetBasePath();
-    return std::string(base ? base : "") + "assets/hp1/" + name;
+    return base ? base : "";
 }
+
+std::string asset(const char* name) { return folder() + "assets/hp1/" + name; }
 
 std::string read_file(const std::string& path) {
     std::string s;
@@ -266,9 +288,51 @@ struct Hall {
     GLint at(const char* name) { return gl.GetUniformLocation(program, name); }
 };
 
+// ---- updates ----------------------------------------------------------------
+
+// recomp-update beside the game does the work, launcher_update.h asks it. This
+// program is the launcher and the game in one: it ends the usual way after an
+// update, so the host saves the settings, and the new version starts in its place.
+launcher_update::Updates* s_updates;
+std::vector<std::string> s_arguments;      // what this program was started with
+
+void start_new_version() {
+    std::fflush(nullptr);
+    if (std::find(s_arguments.begin(), s_arguments.end(), "--launcher") == s_arguments.end())
+        s_arguments.push_back("--launcher");    // also when it is usually skipped
+    std::vector<char*> argv;
+    for (std::string& a : s_arguments) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    s_updates->start_again(argv.data());
+    std::perror("launcher: the new version doesn't start");
+    std::_Exit(1);                              // play.sh goes back to the version before
+}
+
+// Tells recomp-update that this version works, and waits for it (milliseconds).
+// Without that a crash in the middle of the game would count as a version that
+// doesn't start, and play.sh would go back to the one before.
+void version_works() {
+    std::string program = folder() + "recomp-update", where = folder(), ok = "ok", dir = "--dir";
+    if (access(program.c_str(), X_OK) || access((where + "recomp.cfg").c_str(), R_OK)) return;
+    char* const argv[] = {program.data(), ok.data(), dir.data(), where.data(), nullptr};
+    pid_t pid;
+    if (posix_spawn(&pid, program.c_str(), nullptr, nullptr, argv, environ) == 0) waitpid(pid, nullptr, 0);
+}
+
+// A copy that is built from the disc can only learn that a version is out.
+bool can_install() {
+    const std::string cfg = "\n" + read_file(folder() + "recomp.cfg");
+    return cfg.find("\ngithub ") == std::string::npos || cfg.find("\nasset ") != std::string::npos;
+}
+
+// "v0.3.1" is a name on GitHub; people read 0.3.1.
+std::string number(const std::string& version) {
+    return version.size() > 1 && version[0] == 'v' && std::isdigit((unsigned char)version[1]) ? version.substr(1) : version;
+}
+
 // ---- settings ---------------------------------------------------------------
 
-enum class Kind { Toggle, Choice, Slider, Action };
+enum class Kind { Toggle, Choice, Slider, Action, Note };
 
 struct Row {
     Kind kind = Kind::Toggle;
@@ -276,14 +340,16 @@ struct Row {
     bool on = false;
     int candle = -1;                    // the hall's candle for this one
     int now = 0, low = 0, high = 0, step = 1;
-    std::function<void(int)> change;    // Toggle, Action: 0. Choice: -1 or 1. Slider: the value.
+    std::function<void(int)> change;    // Toggle, Action: 0. Choice: -1 or 1. Slider: the value. Note: none.
 };
 
-// BUTTONS opens from Controls and has no name of its own at the top.
-enum Page { HOME, PICTURE, GAME, CONTROLS, SOUND, EXTRAS, PAGES, BUTTONS = PAGES };
-const char* const PAGE_NAMES[PAGES + 1] = {"", "Picture", "Game", "Controls", "Sound", "Extras", "Buttons"};
+// BUTTONS opens from Controls and UPDATES from Extras; they have no name at the top.
+enum Page { HOME, PICTURE, GAME, CONTROLS, SOUND, EXTRAS, PAGES, BUTTONS = PAGES, UPDATES };
+const char* const PAGE_NAMES[] = {"", "Picture", "Game", "Controls", "Sound", "Extras", "Buttons", "Updates"};
+int page_above(int page) { return page == BUTTONS ? CONTROLS : page == UPDATES ? EXTRAS : page; }
 
-enum HomeItem { H_PLAY, H_PICTURE, H_GAME, H_CONTROLS, H_SOUND, H_EXTRAS, H_QUIT, HOME_ITEMS };
+// H_UPDATE is there only while there is a new version.
+enum HomeItem { H_PLAY, H_PICTURE, H_GAME, H_CONTROLS, H_SOUND, H_EXTRAS, H_UPDATE, H_QUIT, HOME_ITEMS };
 
 const char* const SIXTY_HZ = "hp1.enhancement.sixty-hz";     // only in the European build
 
@@ -522,7 +588,7 @@ struct Launcher {
         rows.push_back(r);
     }
 
-    void action(const char* label, const std::string& value, const char* help, std::function<void()> f) {
+    void action(const std::string& label, const std::string& value, const std::string& help, std::function<void()> f) {
         Row r;
         r.kind = Kind::Action;
         r.label = label;
@@ -530,6 +596,49 @@ struct Launcher {
         r.value = value;
         r.change = [f](int) { f(); };
         rows.push_back(r);
+    }
+
+    void note(const char* label, const std::string& value, const std::string& help) {
+        Row r;
+        r.kind = Kind::Note;
+        r.label = label;
+        r.help = help;
+        r.value = value;
+        rows.push_back(r);
+    }
+
+    void add_updates() {
+        const launcher_update::Info& now = s_updates->now();
+        const std::string safe = "Your saves and settings stay as they are.";
+        if (changing()) {
+            Row r;
+            r.kind = Kind::Slider;
+            r.label = now.busy && !now.doing.empty() ? now.doing : "Getting ready";
+            r.help = safe + " The launcher opens again when it is done.";
+            r.now = now.busy ? now.percent : 0;
+            r.high = 100;
+            r.value = std::to_string(r.now) + "%";
+            rows.push_back(r);
+            return;
+        }
+        if (!now.ready.empty()) {
+            std::string news;
+            for (const std::string& n : now.notes) news += n + " ";
+            action("Update to " + number(now.ready), "Install", news + safe, [this] { change_version(Then::Install); });
+        } else if (!now.newer.empty())
+            action("Version " + number(now.newer) + " is out", "Open its page",
+                   "Its page says what is new. Get the new source and build it into the same folder. " + safe, [this] {
+                       if (!SDL_OpenURL(s_updates->now().page.c_str())) say("No browser opened. The page is " + s_updates->now().page, 20);
+                   });
+        note("Installed version", number(now.current), now.error.empty() ? "What you play now." : now.error + ".");
+        action("Look for updates", now.looking ? "Looking" : "", "The launcher also looks each time it opens.", [] { s_updates->look(); });
+        if (installs)
+            toggle("Install updates by itself", want_auto >= 0 ? want_auto : now.automatic,
+                   "A new version goes in when the launcher opens, without asking.",
+                   [this] { want_auto = !(want_auto >= 0 ? want_auto : s_updates->now().automatic); auto_sent = false; });
+        if (!now.previous.empty())
+            action("Change to version " + number(now.previous), "",
+                   "The version you had before. You can change back again the same way.", [this] { change_version(Then::Back); });
     }
 
     // For the model's settings that only have a "next one".
@@ -545,9 +654,9 @@ struct Launcher {
         switch (page) {
         case PICTURE: {
             add_feature("hp1.enhancement.widescreen", "widescreen", "Widescreen",
-                        "Shows more of the castle on each side, without stretching. Movies and menus keep their shape.");
+                        "Shows more of the castle on each side, without stretching. Movies keep their shape.");
             add_feature("hp1.enhancement.hd-textures", "hd-textures", "Sharper textures",
-                        "Four times sharper walls, floors, characters and objects in every level.");
+                        "Four times sharper walls, floors, characters, objects and menus.");
             add_frame_rate();
             if (launcher_model_internal_resolution_offered(m)) {
                 const int n = launcher_model_internal_resolution_count(m), i = launcher_model_internal_resolution_index(m);
@@ -663,12 +772,18 @@ struct Launcher {
                         "Experimental: runs the game faster while it loads, which can make it jump.");
             add_feature("psx.enhancement.pgxp", "pgxp", "Steadier 3D shapes",
                         "Experimental: less wobble in walls and floors. Looks bad together with sharper textures.");
+            if (s_updates && s_updates->now().available) {
+                const launcher_update::Info& now = s_updates->now();
+                action("Updates", !now.ready.empty() ? number(now.ready) + " is ready" : !now.newer.empty() ? number(now.newer) + " is out" : number(now.current),
+                       installs ? "Look for a new version, install it, or go back to the one before." : "Look for a new version.", [this] { open_page(UPDATES); });
+            }
             toggle("Skip this launcher", m->s.skip_launcher != 0,
                    "Starts the game right away next time. To get back here, start play.sh with --launcher.",
                    [=] { m->s.skip_launcher = !m->s.skip_launcher; });
             action("Classic launcher", "", "Opens the plain launcher, with every setting there is. This one is back the next time you start.",
                    [this] { leave = Leave::Classic; });
             break;
+        case UPDATES: add_updates(); break;
         default: break;
         }
     }
@@ -775,8 +890,7 @@ struct Launcher {
             launcher_model_set_rom(m, picked_path);
             // The host learns the disc from Play; this is for closing instead.
             if (disc_ok()) {
-                const char* base = SDL_GetBasePath();
-                if (FILE* f = std::fopen((std::string(base ? base : "") + "disc.cfg").c_str(), "w")) {
+                if (FILE* f = std::fopen((folder() + "disc.cfg").c_str(), "w")) {
                     std::fprintf(f, "%s\n", m->rom_full);
                     std::fclose(f);
                 }
@@ -789,13 +903,16 @@ struct Launcher {
 
     bool disc_ok() const { return launcher_model_can_launch(m); }
 
-    // The disc in the settings is the game's other version.
-    bool other_disc() const { return m->rom_present && !std::strcmp(m->verify.serial, OTHER_SERIAL); }
+    // Which other version of the game the disc in the settings is, or null.
+    const char* other_disc() const {
+        return m->rom_present && std::strcmp(m->verify.serial, THIS_SERIAL) ? version_name(m->verify.serial) : nullptr;
+    }
 
     std::string wrong_disc() const {
-        if (other_disc())
-            return std::string("That is the ") + OTHER_DISC + ". This game was built from the " + THIS_DISC + " and needs that disc.";
-        return std::string("That disc can't be used. This game needs the ") + THIS_DISC + " (" + THIS_SERIAL + ").";
+        const std::string needed = version_name(THIS_SERIAL);
+        if (const char* other = other_disc())
+            return std::string("That is the ") + other + ". This game was built from the " + needed + " and needs that disc.";
+        return "That disc can't be used. This game needs the " + needed + " (" + THIS_SERIAL + ").";
     }
 
     bool save_mods() {
@@ -804,12 +921,16 @@ struct Launcher {
     }
 
     void play() {
-        if (starting >= 0) return;
+        if (starting >= 0 || changing()) return;
         if (!disc_ok()) {
             pick_disc(m->rom_present ? wrong_disc() + " " : "");
             return;
         }
         starting = time;
+        save_mods_aside();
+    }
+
+    void save_mods_aside() {
         checked = -1;
         checker = std::thread([this] { checked = save_mods(); });
     }
@@ -829,7 +950,60 @@ struct Launcher {
         }
     }
 
-    void quit() { p->should_quit = true; }
+    void quit() { if (!changing()) p->should_quit = true; }
+
+    // -- updates ---------------------------------------------------------------------
+
+    enum class Then { No, Install, Back } then = Then::No;
+    int want_auto = -1;             // 0 or 1 until recomp-update has written it down
+    bool auto_sent = false;
+    const bool installs = can_install();
+    const Uint64 opened = SDL_GetTicks();
+    std::string told;               // the updater's last words, said once
+
+    // Another version is going in: nothing else may happen until it is there.
+    bool changing() const {
+        return starting < 0 && (then != Then::No || checker.joinable() || (s_updates && s_updates->now().busy));
+    }
+
+    // What was changed on the pages is saved first. The new version reads it.
+    void change_version(Then to) {
+        then = to;
+        if (mods_changed) save_mods_aside();
+        mods_changed = false;
+    }
+
+    void follow_updates() {
+        if (!s_updates || starting >= 0) return;
+        const launcher_update::Info& now = s_updates->now();
+        if (!checker.joinable() || checked >= 0) {
+            if (checker.joinable()) checker.join();
+            // It takes one thing at a time, so ask until it has begun.
+            if (then == Then::Install) s_updates->install();
+            if (then == Then::Back) s_updates->back();
+            if (now.busy || (then == Then::Install ? now.ready : now.previous).empty()) then = Then::No;
+        }
+        if (want_auto >= 0) {                       // sent at once: the launcher may be closed the next moment
+            if (!auto_sent) auto_sent = s_updates->set_auto(want_auto);
+            if (auto_sent && (now.automatic == want_auto || !now.error.empty())) want_auto = -1;
+        }
+        s_updates->poll();
+        if (SDL_GetTicks() - opened > 1500) s_updates->opened();
+        if (s_updates->restart()) {
+            p->should_quit = true;
+            return;
+        }
+        if (now.busy) {
+            if (page != UPDATES) open_page(UPDATES);            // it installs by itself
+            if (mods_changed) change_version(Then::No);
+        }
+        const std::string words = !now.error.empty() ? now.error : now.message;
+        if (words != told && !words.empty()) say(words + ".", words == now.undone ? 15 : 5); // a new version that didn't start: seen late
+        told = words;
+        if (page == HOME && focus == H_UPDATE && !update_out()) focus = H_EXTRAS;
+    }
+
+    bool update_out() const { return s_updates && !(s_updates->now().ready.empty() && s_updates->now().newer.empty()); }
 
     // -- input ---------------------------------------------------------------------
 
@@ -838,6 +1012,7 @@ struct Launcher {
         catching = -1;
         page = to;
         focus = to == HOME ? home_focus : 0;
+        if (to == HOME && focus == H_UPDATE && !update_out()) focus = H_EXTRAS;
         scroll = 0;
         page_in = 0;
         drag = -1;
@@ -845,7 +1020,7 @@ struct Launcher {
     }
 
     void turn_page(int dir) {
-        if (page == HOME || page == BUTTONS) return;
+        if (page == HOME || page_above(page) != page) return;
         const int n = PAGES - 1;
         open_page((page - 1 + dir + n) % n + 1);
         home_focus = H_PICTURE + page - 1;
@@ -854,6 +1029,7 @@ struct Launcher {
     void up_down(int dir) {
         const int n = page == HOME ? (int)HOME_ITEMS : (int)rows.size();
         if (n) focus = (focus + dir + n) % n;
+        if (page == HOME && focus == H_UPDATE && !update_out()) focus += dir;
         follow = true;
     }
 
@@ -870,7 +1046,7 @@ struct Launcher {
             if (to != r.now) r.change(to);
             break;
         }
-        case Kind::Action: break;
+        case Kind::Action: case Kind::Note: break;
         }
         build_rows();
     }
@@ -879,20 +1055,22 @@ struct Launcher {
         if (page == HOME) {
             if (focus == H_PLAY) play();
             else if (focus == H_QUIT) quit();
+            else if (focus == H_UPDATE) open_page(UPDATES);
             else open_page(PICTURE + focus - H_PICTURE);
             return;
         }
         if (focus >= (int)rows.size()) return;
         const Row r = rows[focus];
         if (r.kind == Kind::Choice) r.change(1);
-        else if (r.kind != Kind::Slider) r.change(0);
+        else if (r.kind == Kind::Toggle || r.kind == Kind::Action) r.change(0);
         build_rows();
     }
 
     void back() {
-        if (page == BUTTONS) {
-            open_page(CONTROLS);
-            for (int i = 0; i < (int)rows.size(); i++) if (rows[i].label == "Change buttons") focus = i;
+        if (page == BUTTONS || page == UPDATES) {
+            const char* const from = page == BUTTONS ? "Change buttons" : "Updates";
+            open_page(page_above(page));
+            for (int i = 0; i < (int)rows.size(); i++) if (rows[i].label == from) focus = i;
             follow = true;
         } else if (page != HOME) open_page(HOME);
         else focus = H_QUIT;
@@ -967,6 +1145,9 @@ struct Launcher {
             const float s = p->input_scale > 0 ? p->input_scale : 1;
             if (caught(e)) continue;
             if (starting >= 0 && e.type != SDL_EVENT_QUIT && e.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) continue;
+            // While a version goes in nothing can be chosen, but letting go of something counts.
+            if (changing() && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+                               e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL)) continue;
             switch (e.type) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit(); break;
@@ -1094,10 +1275,14 @@ struct Launcher {
         gilded(title2, 28, x, y + 127 * u, fade(IM_COL32(246, 228, 190, 255), a), fade(IM_COL32(206, 158, 92, 255), a),
                "YOL Edition (Year of Linux)");
 
-        static const char* const names[HOME_ITEMS] = {"Play", "Picture", "Game", "Controls", "Sound", "Extras", "Quit"};
+        const bool news = update_out();
+        const std::string update = !news ? "" : !s_updates->now().ready.empty() ? "Update to " + number(s_updates->now().ready)
+                                                                               : "Version " + number(s_updates->now().newer) + " is out";
+        const char* const names[HOME_ITEMS] = {"Play", "Picture", "Game", "Controls", "Sound", "Extras", update.c_str(), "Quit"};
         y += 184 * u;
-        const float step = std::clamp((h - y - 96 * u) / (HOME_ITEMS + 0.35f), 38 * u, 52 * u);
+        const float step = std::clamp((h - y - 96 * u) / (HOME_ITEMS - !news + 0.35f), 38 * u, 52 * u);
         for (int i = 0; i < HOME_ITEMS; i++) {
+            if (i == H_UPDATE && !news) continue;
             const float size = i == H_PLAY ? 46.0f : 31.0f, line = i == H_PLAY ? step * 1.35f : step;
             const float w = width(i == H_PLAY ? head : menu, size, names[i]);
             if (over(x - 34 * u, y, w + 60 * u, line) && starting < 0) {
@@ -1109,7 +1294,7 @@ struct Launcher {
             if (f > 0.01f) ruby(x - 20 * u, y + line / 2 + 1 * u, 7.5f * u, f * a);
             if (i == H_PLAY)
                 gilded(head, size, tx, ty, fade(blend(VELLUM, IM_COL32(255, 244, 214, 255), f), a), fade(blend(IM_COL32(206, 170, 116, 255), GOLD, f), a), names[i]);
-            else text(menu, size, tx, ty, fade(blend(IM_COL32(204, 184, 150, 255), IM_COL32(255, 240, 208, 255), f), a), names[i]);
+            else text(menu, size, tx, ty, fade(blend(i == H_UPDATE ? GOLD : IM_COL32(204, 184, 150, 255), IM_COL32(255, 240, 208, 255), f), a), names[i]);
             y += line;
         }
     }
@@ -1119,7 +1304,7 @@ struct Launcher {
         // The pages, by name; the open one is lit.
         float tx = x, y = std::max(40 * u, h * 0.075f);
         for (int i = PICTURE; i < PAGES; i++) {
-            const float f = smooth(std::string("tab") + PAGE_NAMES[i], page == i || (page == BUTTONS && i == CONTROLS) ? 1.0f : 0.0f, 14);
+            const float f = smooth(std::string("tab") + PAGE_NAMES[i], page_above(page) == i ? 1.0f : 0.0f, 14);
             const float tw = width(menu, 29, PAGE_NAMES[i]);
             const bool hover = over(tx - 8 * u, y - 4 * u, tw + 16 * u, 44 * u);
             text(menu, 29, tx, y, fade(blend(hover ? IM_COL32(224, 202, 164, 255) : ASH, IM_COL32(255, 238, 202, 255), f), a), PAGE_NAMES[i]);
@@ -1169,7 +1354,15 @@ struct Launcher {
             d->AddRectFilled(ImVec2(x + w + 26 * u, by), ImVec2(x + w + 28.5f * u, by + bar), fade(ASH, 0.5f * a), 2 * u);
         }
         if (focus < (int)rows.size())
-            text(slant, 20, x, bottom + 16 * u, fade(IM_COL32(214, 194, 160, 255), a), rows[focus].help, w);
+            text(slant, 20, x, bottom + 16 * u, fade(IM_COL32(214, 194, 160, 255), a), shortened(rows[focus].help, w, foot - bottom - 16 * u), w);
+    }
+
+    // What is new in a version can be longer than the room for it.
+    std::string shortened(const std::string& s, float wrap, float room) const {
+        auto fits = [&](const std::string& t) { return slant->CalcTextSizeA(20 * u, 1e9f, wrap, t.c_str()).y <= room; };
+        std::string t = s;
+        for (size_t cut = s.size(); !fits(t) && (cut = s.rfind(' ', cut - 1)) != std::string::npos && cut;) t = s.substr(0, cut) + "\xE2\x80\xA6";
+        return t;
     }
     float goal = 0;
 
@@ -1218,6 +1411,9 @@ struct Launcher {
             chevron(right - 5 * u, mid, 1, fade(blend(ASH, GOLD, f), a * (0.45f + 0.55f * f)));
             break;
         }
+        case Kind::Note:
+            text(body, 20, right - width(body, 20, r.value), mid - 12.5f * u, fade(ASH, a), r.value);
+            return;
         }
         if (hover && clicked) { clicked = false; r.change(0); build_rows(); }
     }
@@ -1239,6 +1435,8 @@ struct Launcher {
         std::vector<Hint> hints;
         if (page == HOME) hints = {{"Enter", "A", focus == H_PLAY ? "Play" : focus == H_QUIT ? "Quit" : "Open", 0}};
         else if (page == BUTTONS) hints = {{"Esc", "B", catching >= 0 ? "" : "Back", 1}, {"Enter", "A", catching >= 0 ? "" : "Change", 0}};
+        else if (page == UPDATES) hints = {{"Esc", "B", changing() ? "" : "Back", 1},
+                                           {"Enter", "A", changing() || focus >= (int)rows.size() || rows[focus].kind == Kind::Note ? "" : "Choose", 0}};
         else hints = {{"Q", "LB", "", 3}, {"E", "RB", "Page", 4}, {"Esc", "B", "Back", 1},
                       {"Enter", "A", focus < (int)rows.size() && rows[focus].kind == Kind::Slider ? "" : "Change", 0}};
         float x = p->logical_w - 40 * u;
@@ -1272,7 +1470,7 @@ struct Launcher {
         if (page != HOME) return;
         std::vector<std::pair<std::string, bool>> facts;
         const bool ok = disc_ok();
-        facts.push_back({ok ? "Disc verified" : other_disc() ? std::string("This is the ") + OTHER_DISC + "\xE2\x80\x99s disc"
+        facts.push_back({ok ? "Disc verified" : other_disc() ? "This is another version\xE2\x80\x99s disc"
                             : m->rom_present ? "This disc can\xE2\x80\x99t be used" : "No disc yet", ok});
         if (m->s.player_src[0] == 2) {
             bool here = false;
@@ -1296,10 +1494,9 @@ struct Launcher {
 
     int earned = 0;
     void count_achievements() {
-        const char* base = SDL_GetBasePath();
         char line[128], id[64];
         long long when;
-        if (FILE* f = std::fopen((std::string(base ? base : "") + "saves/achievements.cfg").c_str(), "r")) {
+        if (FILE* f = std::fopen((folder() + "saves/achievements.cfg").c_str(), "r")) {
             while (std::fgets(line, sizeof line, f)) earned += std::sscanf(line, "%63[^=\n]=%lld", id, &when) == 2 && when > 0;
             std::fclose(f);
         }
@@ -1418,11 +1615,15 @@ struct Launcher {
         launcher_binds_sync_psx_pad_sources(m, pads, pad_count);
         poll_picker();
         if (catching >= 0 && time > catch_until) catching = -1;
-        if (starting < 0) pad_directions();
-        if (back_click && starting < 0) back();
+        follow_updates();
+        if (starting < 0 && !changing()) pad_directions();
+        if (back_click && starting < 0 && !changing()) back();
         start_game();
         if (page != HOME && starting < 0) {
+            const std::string chosen = focus < (int)rows.size() ? rows[focus].label : "";
             build_rows();
+            if (page == UPDATES)        // the update comes and goes above the others
+                for (int i = 0; i < (int)rows.size(); i++) if (rows[i].label == chosen) focus = i;
             focus = std::clamp(focus, 0, std::max(0, (int)rows.size() - 1));
         }
 
@@ -1491,10 +1692,9 @@ void __wrap_launcher_platform_present(LauncherPlatform* p) {
     }
 }
 
-LngAction __wrap_launcher_backend_run(LauncherPlatform* p, LauncherModel* m, const LauncherTheme*) {
-    if (!m->in_session) SDL_SetWindowTitle(SDL_GL_GetCurrentWindow(), WINDOW_TITLE);
+static LngAction run(LauncherPlatform* p, LauncherModel* m) {
     const char* const classic = std::getenv("HP1_CLASSIC_LAUNCHER");
-    if (m->in_session || m->setup_wizard_open || (classic && classic[0] == '1')) return standard(p, m);
+    if (m->setup_wizard_open || (classic && classic[0] == '1')) return standard(p, m);
 
     Launcher* l = new Launcher(p, m);
     if (!l->open()) {
@@ -1505,6 +1705,7 @@ LngAction __wrap_launcher_backend_run(LauncherPlatform* p, LauncherModel* m, con
     }
     launcher_debug_init();
     l->count_achievements();
+    s_updates = new launcher_update::Updates(folder());
     LngAction result = LNG_ACTION_NONE;
     while (m->action == LNG_ACTION_NONE && !p->should_quit) {
         l->events();
@@ -1544,4 +1745,24 @@ LngAction __wrap_launcher_backend_run(LauncherPlatform* p, LauncherModel* m, con
     if (l->picker.joinable()) l->picker.detach();   // its window is still open and writes into l
     else delete l;
     return m->action;
+}
+
+LngAction __wrap_launcher_backend_run(LauncherPlatform* p, LauncherModel* m, const LauncherTheme*) {
+    if (m->in_session) return standard(p, m);
+    SDL_SetWindowTitle(SDL_GL_GetCurrentWindow(), WINDOW_TITLE);
+    const Uint64 opened = SDL_GetTicks();
+    std::string argument;
+    for (const char c : read_file("/proc/self/cmdline"))
+        if (c) argument += c;
+        else { s_arguments.push_back(argument); argument.clear(); }
+
+    const LngAction result = run(p, m);
+    if (s_updates && s_updates->restart()) {
+        std::atexit(start_new_version);
+        return result;
+    }
+    delete s_updates;       // and with it a question to the web that is still open
+    s_updates = nullptr;
+    if (result == LNG_ACTION_LAUNCH || SDL_GetTicks() - opened > 1500) version_works();
+    return result;
 }

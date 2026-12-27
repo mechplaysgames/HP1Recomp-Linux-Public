@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5062691..180216b 100644
+index 5062691..9c30697 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -16,27 +16,55 @@ endif()
+@@ -16,27 +16,56 @@ endif()
  set(PSX_RECOMP_UI ON CACHE BOOL "Build the recomp-ui launcher" FORCE)
  include("${PSXRECOMP_ROOT}/runtime/runtime.cmake")
  
@@ -42,9 +42,10 @@ index 5062691..180216b 100644
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_button_prompts.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_achievements.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_puffskeins.c"
++    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_troll_catch.c"
 +    "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_smooth_motion.c")
 +if(HP1_EUROPE)
-+    target_compile_definitions(psx-runtime PRIVATE HP1_EUROPE=1)
++    target_compile_definitions(psx-runtime PRIVATE "HP1_EUROPE=\"${HP1_EUROPE}\"")
 +    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/hp1_sixty_hz.c")
 +endif()
 +
@@ -66,7 +67,7 @@ index 5062691..180216b 100644
  
  if(HP1_USGAM_GENERATED)
      set(_boot_dispatch_defs
-@@ -58,6 +86,35 @@ if(HP1_USGAM_GENERATED)
+@@ -58,6 +87,35 @@ if(HP1_USGAM_GENERATED)
      target_sources(psx-runtime PRIVATE
          ${HP1_USGAM_GENERATED}
          "${CMAKE_CURRENT_SOURCE_DIR}/src/game_dispatch_composite.c")
@@ -103,10 +104,10 @@ index 5062691..180216b 100644
      message(WARNING
          "US.GAM native provider is absent; runtime retains interpreted fallback. "
 diff --git a/game.toml b/game.toml
-index fcf912c..87e1a3f 100644
+index fcf912c..30b65be 100644
 --- a/game.toml
 +++ b/game.toml
-@@ -35,14 +35,24 @@ known_crc32 = [
+@@ -35,14 +35,25 @@ known_crc32 = [
  seeds = "seeds/hp1-boot-jal.txt"
  out_dir = "generated"
  strict = true
@@ -128,11 +129,12 @@ index fcf912c..87e1a3f 100644
 +pgxp_tolerance = -1.0       # keep every exact position, also in the second half of a pixel
 +pgxp_facing = true          # and skip only triangles that really face away (holes in hair)
 +depth_test = true           # nearer surfaces cover farther ones per pixel
++fmv_filter = "bicubic"      # movies without a pack of their own (hd-textures/*.hdm)
 +blur_blends_all = true      # dust specks fade in the cutscene blur, not smear into lines
  aspect_ratio = "4:3"
  
  [controller]
-@@ -58,3 +68,99 @@ deadzone = 6553
+@@ -58,3 +69,97 @@ deadzone = 6553
  require_cue = true
  required_tracks = 1
  required_disc_fp = "74c2928a408b298e9b19579da5f0e3a091daeda52e929178db412148724e9b1f"
@@ -143,8 +145,6 @@ index fcf912c..87e1a3f 100644
 +# behaviour at 4:3.
 +[widescreen]
 +gte_game_mode = true
-+menu_state_addr = "0x00079434"   # 1 while the title/save menus are up: keep them 4:3
-+menu_state_value = "0x1"
 +nw_large_polys = true     # floors and walls right beside the camera
 +nw_flat_bars = true       # cutscene bars reach the wide edges
 +nw_hud_quad_edge = 64     # the health bolt sits in the wide corner
@@ -578,6 +578,37 @@ index 0000000..eed73e0
 +[[plugin]]
 +feature = "steady-rate"
 +id = "hp1.steady-rate"
+diff --git a/mods/preloaded/packages/hp1.enhancement.troll-catch/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.troll-catch/1.0.0/manifest.toml
+new file mode 100644
+index 0000000..154016e
+--- /dev/null
++++ b/mods/preloaded/packages/hp1.enhancement.troll-catch/1.0.0/manifest.toml
+@@ -0,0 +1,25 @@
++format_version = 5
++id = "hp1.enhancement.troll-catch"
++version = "1.0.0"
++name = "Sleepwalking Troll Fix"
++author = "HP1Recomp Linux"
++description = "The sleepwalking troll no longer gets stuck jumping in front of Harry."
++resolver = "declarative"
++save_compatibility = "shared"
++
++[[target]]
++game_id = "SLUS-01415"
++
++[[target]]
++game_id = "SLES-03662"
++
++[[feature]]
++id = "troll-catch"
++name = "Sleepwalking Troll Fix"
++description = "In the original game he can catch Harry without it counting, and then jumps on the spot for good."
++group = "Game"
++default_enabled = true
++
++[[plugin]]
++feature = "troll-catch"
++id = "hp1.troll-catch"
 diff --git a/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml b/mods/preloaded/packages/hp1.enhancement.widescreen/1.0.0/manifest.toml
 new file mode 100644
 index 0000000..69b0ee1
@@ -1185,21 +1216,20 @@ index 0000000..2df7f89
 +}
 diff --git a/src/hp1_disc.h b/src/hp1_disc.h
 new file mode 100644
-index 0000000..9f1373c
+index 0000000..8202b46
 --- /dev/null
 +++ b/src/hp1_disc.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,15 @@
 +#ifndef HP1_DISC_H
 +#define HP1_DISC_H
 +
 +/* Addresses in these sources are those of the USA disc (SLUS-01415), written
-+ * HP1_AT(address). The European disc (SLES-03662) has the same code and
-+ * variables a little further along. tools/select_disc.py in the Linux
-+ * repository moves the addresses in game.toml the same way. */
++ * HP1_AT(address). The European discs have the same code and variables a little
++ * further along or back. tools/select_disc.py in the Linux repository writes
++ * how much for the disc at hand, and moves the addresses in game.toml too. */
 +#ifdef HP1_EUROPE
-+#define HP1_AT(a) \
-+    (((a) & 0x1FFFFFFFu) >= 0x0006AFF4u ? (a) + 0x1Cu : \
-+     ((a) & 0x1FFFFFFFu) >= 0x0003105Cu ? (a) + 0x08u : (a))
++#include "hp1_disc_moves.h"
++#define HP1_AT(a) ((a) + HP1_MOVE((a) & 0x1FFFFFFFu))
 +#else
 +#define HP1_AT(a) (a)
 +#endif
@@ -1676,10 +1706,10 @@ index 0000000..a5e605c
 +}
 diff --git a/src/hp1_smooth_motion.c b/src/hp1_smooth_motion.c
 new file mode 100644
-index 0000000..4148b84
+index 0000000..3ce3717
 --- /dev/null
 +++ b/src/hp1_smooth_motion.c
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,813 @@
 +/* More pictures per second. HP1 moves everything in steps of 1/30 s and draws
 + * once per step. The steps stay as they are; this draws the scene again between
 + * two of them, with the camera and everything that moves part of the way along.
@@ -1782,6 +1812,21 @@ index 0000000..4148b84
 +#define PART_SIZE 0x38u
 +#define PART_ANGLE 0x3Cu             /* 4096ths of a turn */
 +#define PART_BYTES 0x44u
++#define PART_TYPE 0x08u
++#define PART_PICTURE 0x0Cu
++#define PART_FLAGS 0x14u
++#define PART_FLAT 0x10000u           /* placed on the screen, not in the level */
++#define PART_LIFE_WORD 0x34u         /* all 0: lasts one step */
++#define PART_MAX_STEP 600            /* of those, in the level */
++#define PART_MAX_STEP_FLAT (24 * 512)  /* and on the screen, 512 to a pixel */
++#define MAX_ONE_STEP 64
++
++/* Gauges, prompts, letters, the cutscene bars and the wipe are flat pictures in
++ * the last two tags. Particles share the second of them. */
++#define FLAT_TAGS 2u
++#define MAX_FLATS 400
++#define FLAT_MAX_STEP 24             /* pixels; they move up to 8 */
++#define SHAPE_MAX_STEP 48            /* without a texture; the wipe moves 16 */
 +
 +#define RAM_SIZE 0x200000u
 +#define MAX_PASSES 8
@@ -1801,9 +1846,27 @@ index 0000000..4148b84
 +    uint8_t from[MAX_JOINTS * JOINT_SIZE], to[MAX_JOINTS * JOINT_SIZE];
 +} Pose;
 +
++/* A flat picture in one of the game's own drawing lists. */
++typedef struct {
++    uint32_t packet;
++    uint32_t kind;                   /* its command */
++    uint32_t look;                   /* which part of which texture */
++    uint8_t corners, stride;         /* how many, and words between them */
++    uint8_t text;                    /* put there by a script */
++    uint8_t known;                   /* it is in the other list as well */
++    int16_t at[8];
++    int16_t other[8];                /* where it is there */
++} Flat;
++
++typedef struct {
++    int count;
++    Flat flat[MAX_FLATS];
++} Flats;
++
 +/* Kept in memory that the runtime's helper processes see too. */
 +typedef struct {
 +    State state[2];
++    Flats flats[2];                  /* of the pictures k - 1 and k */
 +    uint32_t older;                  /* which of them is k - 1 */
 +    uint32_t turn;
 +} Shared;
@@ -1900,8 +1963,78 @@ index 0000000..4148b84
 +    move_corners(ram, a, b, object, alpha);
 +}
 +
++static void move_particle(uint8_t* out, const uint8_t* from, const uint8_t* to, uint32_t alpha)
++{
++    for (uint32_t i = PART_POSITION; i < PART_POSITION + 12; i += 4) {
++        int32_t v[2];
++        memcpy(&v[0], from + i, 4);
++        memcpy(&v[1], to + i, 4);
++        v[0] = between(v[0], v[1], alpha, 0);
++        memcpy(out + i, v, 4);
++    }
++    for (uint32_t i = PART_COLOR; i < PART_COLOR + 3; i++)
++        out[i] = (uint8_t)between(from[i], to[i], alpha, 0);
++    move_halves(out + PART_SIZE, from + PART_SIZE, to + PART_SIZE, 1, alpha);
++    uint16_t angle[2];
++    memcpy(&angle[0], from + PART_ANGLE, 2);
++    memcpy(&angle[1], to + PART_ANGLE, 2);
++    angle[0] = (uint16_t)(between(angle[0], angle[1], alpha, 0x1000) & 0xFFF);
++    memcpy(out + PART_ANGLE, angle, 2);
++}
++
++/* Particles that last one step: whatever they show is made again in each, like
++ * the ring that shows the way in a lesson. */
++static int find_one_step(const State* s, uint32_t* out)
++{
++    uint32_t at = rd32(s->ram, PARTICLES) & 0x1FFFFFu;
++    int count = 0;
++    for (int n = 0; at && at < RAM_SIZE - PART_BYTES && n < 4096;
++         n++, at = rd32(s->ram, at) & 0x1FFFFFu) {
++        if (rd32(s->ram, at + PART_LIFE_WORD)) continue;
++        if (count == MAX_ONE_STEP) return 0;
++        out[count++] = at;
++    }
++    return count;
++}
++
++/* The only one of its kind; 0: there are none or several. */
++static uint32_t only_one(const State* s, const uint32_t* list, int count, const uint8_t* like)
++{
++    uint32_t found = 0;
++    for (int i = 0; i < count; i++) {
++        const uint8_t* p = s->ram + list[i];
++        if (memcmp(p + PART_TYPE, like + PART_TYPE, 8) ||
++            memcmp(p + PART_FLAGS, like + PART_FLAGS, 4))
++            continue;
++        if (found) return 0;
++        found = list[i];
++    }
++    return found;
++}
++
++static void move_one_step(uint8_t* ram, const State* a, const State* b, uint32_t alpha)
++{
++    uint32_t old[MAX_ONE_STEP], new[MAX_ONE_STEP];
++    const int olds = find_one_step(a, old), news = find_one_step(b, new);
++    for (int i = 0; i < news && olds; i++) {
++        const uint8_t* to = b->ram + new[i];
++        const uint32_t was = only_one(a, old, olds, to);
++        if (!was || !only_one(b, new, news, to)) continue;
++        const int32_t max = rd32(b->ram, new[i] + PART_FLAGS) & PART_FLAT
++                                ? PART_MAX_STEP_FLAT : PART_MAX_STEP;
++        int jump = 0;
++        for (uint32_t k = PART_POSITION; k < PART_POSITION + 12; k += 4) {
++            const int64_t d = (int64_t)(int32_t)rd32(b->ram, new[i] + k) -
++                              (int32_t)rd32(a->ram, was + k);
++            jump |= d > max || d < -max;
++        }
++        if (!jump) move_particle(ram + new[i], a->ram + was, to, alpha);
++    }
++}
++
 +static void move_particles(uint8_t* ram, const State* a, const State* b, uint32_t alpha)
 +{
++    move_one_step(ram, a, b, alpha);
 +    uint32_t at = rd32(b->ram, PARTICLES) & 0x1FFFFFu;
 +    for (int n = 0; at && at < RAM_SIZE - PART_BYTES && n < 4096;
 +         n++, at = rd32(b->ram, at) & 0x1FFFFFu) {
@@ -1910,16 +2043,7 @@ index 0000000..4148b84
 +        if (to[PART_LIFE] != (life == 255 ? 255 : life - 1) || !to[PART_LIFE] ||
 +            jumped(a, b, at + PART_POSITION, MAX_STEP))
 +            continue;
-+        for (uint32_t i = 0; i < 12; i += 4)
-+            move_word(ram, a, b, at + PART_POSITION + i, alpha, 0);
-+        for (uint32_t i = PART_COLOR; i < PART_COLOR + 3; i++)
-+            ram[at + i] = (uint8_t)between(from[i], to[i], alpha, 0);
-+        move_halves(ram + at + PART_SIZE, from + PART_SIZE, to + PART_SIZE, 1, alpha);
-+        uint16_t angle[2];
-+        memcpy(&angle[0], from + PART_ANGLE, 2);
-+        memcpy(&angle[1], to + PART_ANGLE, 2);
-+        angle[0] = (uint16_t)(between(angle[0], angle[1], alpha, 0x1000) & 0xFFF);
-+        memcpy(ram + at + PART_ANGLE, angle, 2);
++        move_particle(ram + at, from, to, alpha);
 +    }
 +}
 +
@@ -2055,6 +2179,174 @@ index 0000000..4148b84
 +    }
 +}
 +
++/* ---- flat pictures ---------------------------------------------------------
++ * The game works out where these are while it draws them, a step at a time, so a
++ * pass draws them where k has them. Its own lists of k - 1 and k tell where each
++ * was and where it went. Each is still drawn once, just as the game made it, so
++ * the worst a wrong match can do is put it a few pixels off for one picture. */
++
++/* Reads the first thing a packet draws. 0: nothing flat. */
++static int read_flat(const uint8_t* ram, uint32_t packet, uint32_t words, Flat* f)
++{
++    uint32_t w[12];
++    if (words < 2 || words > 12 || packet + 4 + 4 * words > RAM_SIZE) return 0;
++    memcpy(w, ram + packet + 4, 4 * words);
++    const uint32_t command = w[0] >> 24, texture = command >> 2 & 1;
++    uint32_t need;
++    if ((command & 0xF4) == 0x34) return 0;   /* only the level is drawn so */
++    if (command >> 5 == 1) {
++        f->corners = command & 8 ? 4 : 3;
++        f->stride = (uint8_t)(1 + texture + (command >> 4 & 1));
++        need = 2 + f->stride * (f->corners - 1u) + texture;
++    } else if (command >> 5 == 3) {
++        f->corners = 1;
++        f->stride = 0;
++        need = 2 + texture + !(command >> 3 & 3);
++    } else {
++        return 0;
++    }
++    if (words < need) return 0;
++    f->packet = packet;
++    f->kind = command;
++    f->look = f->corners == 1 && !(command >> 3 & 3) ? w[need - 1] : 0;   /* size */
++    f->text = f->known = 0;
++    for (uint32_t c = 0; c < f->corners; c++) {
++        memcpy(&f->at[2 * c], &w[1 + c * f->stride], 4);
++        /* From the third corner on, the upper half is whatever was there. */
++        if (texture)
++            f->look = f->look * 0x01000193u ^
++                      (w[2 + c * f->stride] & (c < 2 ? 0xFFFFFFFFu : 0xFFFFu));
++    }
++    return 1;
++}
++
++/* All of a list, in the order of drawing. What scripts added is in [text, end). */
++static void read_flats(const uint8_t* ram, uint32_t list, uint32_t text, uint32_t end, Flats* out)
++{
++    const uint32_t tags = LISTS + LIST_BYTES * (list & 1);
++    uint32_t at = tags + 4 * (FLAT_TAGS - 1);
++    int last = 0;
++    end = text ? end & 0x1FFFFFu : 0;
++    text &= 0x1FFFFFu;
++    out->count = 0;
++    for (int n = 0; at && n < 4096; n++) {
++        const uint32_t tag = rd32(ram, at);
++        Flat* f = &out->flat[out->count];
++        if (at == tags) last = 1;
++        /* Things with a texture in the last tag but one are particles. */
++        if (tag >> 24 && read_flat(ram, at, tag >> 24, f) && (last || !(f->kind & 4))) {
++            f->text = at >= text && at < end;
++            if (++out->count == MAX_FLATS) break;
++        }
++        if ((tag & 0xFFFFFFu) == 0xFFFFFFu) return;
++        at = tag & 0x1FFFFCu;
++    }
++    out->count = 0;                  /* too many, or no list */
++}
++
++static int alike(const Flat* x, const Flat* y)
++{
++    return x->kind == y->kind && x->look == y->look;
++}
++
++/* What shows another part of a texture may not change its shape: a gauge that
++ * lost some would be drawn squeezed. */
++static int close_to(const Flat* x, const Flat* y)
++{
++    const int max = x->kind & 4 ? FLAT_MAX_STEP : SHAPE_MAX_STEP;
++    const int other_look = !alike(x, y);
++    for (int i = 0; i < 2 * x->corners; i++) {
++        const int step = y->at[i] - x->at[i];
++        if (abs(step) > max || (other_look && step != y->at[i & 1] - x->at[i & 1])) return 0;
++    }
++    return 1;
++}
++
++static int same_way(const Flat* a, const Flat* b, const Flat* c, const Flat* d)
++{
++    return b->at[0] - a->at[0] == d->at[0] - c->at[0] &&
++           b->at[1] - a->at[1] == d->at[1] - c->at[1];
++}
++
++/* Finds what is in both lists, among the scripts' things or among the game's. */
++static void compare_flats(Flats* old, Flats* new, int text)
++{
++    static uint16_t length[MAX_FLATS + 1][MAX_FLATS + 1];
++    static Flat *a[MAX_FLATS], *b[MAX_FLATS];
++    static int pair[MAX_FLATS + 1];
++    int as = 0, bs = 0, slots;
++    for (int i = 0; i < old->count; i++)
++        if (old->flat[i].text == text) a[as++] = &old->flat[i];
++    for (int i = 0; i < new->count; i++)
++        if (new->flat[i].text == text) b[bs++] = &new->flat[i];
++    if (!as || !bs) return;
++
++    /* The same code drew as many things of the same kinds: they go together one
++     * by one, also when a number or the picture of a thing changed. */
++    slots = as == bs;
++    for (int i = 0; slots && i < as; i++)
++        slots = text ? alike(a[i], b[i]) : a[i]->kind == b[i]->kind;
++    if (slots) {
++        for (int i = 0; i < as; i++) pair[i] = i;
++    } else {
++        /* Else the longest row of the same things in the same order. */
++        for (int i = as; i >= 0; i--)
++            for (int j = bs; j >= 0; j--)
++                length[i][j] = i == as || j == bs ? 0 :
++                    alike(a[i], b[j]) ? 1 + length[i + 1][j + 1] :
++                    length[i + 1][j] > length[i][j + 1] ? length[i + 1][j] : length[i][j + 1];
++        for (int i = 0, j = 0; i < as; i++) {
++            pair[i] = -1;
++            while (j < bs && !alike(a[i], b[j]) && length[i][j + 1] == length[i][j]) j++;
++            if (j < bs && alike(a[i], b[j])) pair[i] = j++;
++        }
++    }
++    pair[as] = -1;
++    for (int i = 0; i < as; i++) {
++        const int j = pair[i];
++        if (j < 0 || !close_to(a[i], b[j])) continue;
++        /* One letter is like another. Take a row of them in a message for the
++         * same only if it moved as a whole. */
++        if (text && a[i]->corners == 1 &&
++            !(i && j && pair[i - 1] == j - 1 && same_way(a[i - 1], b[j - 1], a[i], b[j])) &&
++            !(pair[i + 1] == j + 1 && same_way(a[i + 1], b[j + 1], a[i], b[j])))
++            continue;
++        a[i]->known = b[j]->known = 1;
++        memcpy(a[i]->other, b[j]->at, sizeof a[i]->other);
++        memcpy(b[j]->other, a[i]->at, sizeof b[j]->other);
++    }
++}
++
++/* Moves the flat pictures of a finished list to between k - 1 and k. The game's
++ * own are as in k and in the same order; what scripts added is as in k - 1. */
++static void move_flats(uint8_t* ram, const State* b, const Flats* old, const Flats* new,
++                       uint32_t alpha)
++{
++    static Flats now;
++    const uint32_t list = rd32(b->ram, LIST) & 1;
++    int game = 0, text = 0;
++    if (!old->count || !new->count) return;
++    read_flats(ram, rd32(ram, LIST), b->text, rd32(b->ram, PACKETS + 4 * list), &now);
++    for (int i = 0; i < now.count; i++) {
++        const Flat *f = &now.flat[i], *found = NULL;
++        const size_t size = 4u * f->corners;
++        const Flats* in = f->text ? old : new;
++        int k = f->text ? text : game;
++        for (; k < in->count && !found; k++)
++            if (in->flat[k].text == f->text && alike(&in->flat[k], f) &&
++                !memcmp(in->flat[k].at, f->at, size))
++                found = &in->flat[k];
++        if (!found) continue;
++        *(f->text ? &text : &game) = k;
++        if (!found->known) continue;
++        const int16_t* from = f->text ? found->at : found->other;
++        const int16_t* to = f->text ? found->other : found->at;
++        for (uint32_t c = 0; c < f->corners; c++)
++            move_halves(ram + f->packet + 8 + 4 * c * f->stride, (const uint8_t*)&from[2 * c],
++                        (const uint8_t*)&to[2 * c], 2, alpha);
++    }
++}
++
 +/* The pass's own writes to video memory are taken back when it ends, so the
 + * game's flip still finds its page as it left it. */
 +static void load_letters(CPUState* cpu, const uint8_t* ram)
@@ -2112,6 +2404,7 @@ index 0000000..4148b84
 +    wr32(ram, TURN_STARTED, 1);
 +    call(cpu, rd32(ram, MODE_FUNCTIONS + 4 * b->mode));
 +    add_text(ram, b);
++    move_flats(ram, b, &shared->flats[shared->older], &shared->flats[shared->older ^ 1], alpha);
 +    call(cpu, FN_SWAP);
 +    return 1;
 +}
@@ -2159,6 +2452,11 @@ index 0000000..4148b84
 +    /* After a gap, a new level or a loaded game, video memory no longer holds
 +     * what the older states draw with. */
 +    State* old = s_state[0];
++    Flats *flats = &s_shared->flats[s_shared->older ^ 1], *old_flats = &s_shared->flats[s_shared->older];
++    flats->count = 0;
++    if (mode == 3)
++        read_flats(ram, rd32(ram, LIST), s_text, rd32(ram, PACKETS + 4 * (rd32(ram, LIST) & 1)),
++                   flats);
 +    if (mode == 3 && s_state[0]->valid && s_state[1]->valid &&
 +        s_state[0]->mode == 3 && s_state[1]->mode == 3 &&
 +        s_state[1]->vblanks - s_state[0]->vblanks <= MAX_GAP &&
@@ -2174,6 +2472,10 @@ index 0000000..4148b84
 +        pass.y = (uint16_t)(rd32(ram, shown) >> 16);
 +        pass.w = (uint16_t)rd32(ram, shown + 4);
 +        pass.h = (uint16_t)(rd32(ram, shown + 4) >> 16);
++        if (n) {
++            compare_flats(old_flats, flats, 0);
++            compare_flats(old_flats, flats, 1);
++        }
 +        if (n) psx_mod_render_prepare(cpu, alpha, n, build_between, s_shared);
 +        for (uint32_t i = 0; i < n; i++) {
 +            pass.alpha_q16 = alpha[i];
@@ -2204,6 +2506,7 @@ index 0000000..4148b84
 +    if (!s_shared) s_shared = psx_mod_render_shared(sizeof *s_shared);
 +    if (!s_shared) return;
 +    s_shared->older = 0;
++    s_shared->flats[0].count = s_shared->flats[1].count = 0;
 +    s_shared->turn++;
 +    for (int i = 0; i < 2; i++) {
 +        s_state[i] = &s_shared->state[i];
@@ -2243,19 +2546,142 @@ index 0000000..86b368a
 +{
 +    psx_mod_register_activation_plugin("hp1.steady-rate", activate);
 +}
+diff --git a/src/hp1_troll_catch.c b/src/hp1_troll_catch.c
+new file mode 100644
+index 0000000..3260d72
+--- /dev/null
++++ b/src/hp1_troll_catch.c
+@@ -0,0 +1,97 @@
++/* A noise wakes the sleepwalking troll, and he runs at Harry and jumps on him.
++ * The hit only counts if the two still touch one step after the first touch.
++ * When the troll just brushes Harry, the game moves Harry out of reach first:
++ * he is not hurt, and the troll's script repeats the jump for good, waiting for
++ * Harry to faint. Bring the troll closer again, so that the game's own hit
++ * takes place. */
++#include "hp1_disc.h"
++#include "mod_plugins.h"
++
++#include <math.h>
++#include <stdint.h>
++
++#define WORLD   HP1_AT(0x8007B5DCu)
++#define PART    HP1_AT(0x8007D338u)
++#define MODE    HP1_AT(0x800775DCu)     /* 3: play */
++#define PLAYER  HP1_AT(0x80078A00u)
++#define HEALTH  HP1_AT(0x80082964u)     /* x 4096 */
++#define GLOBALS HP1_AT(0x8007C8ACu)     /* the scripts' variables, x 4096 */
++#define FAINTED  (GLOBALS + 55u * 4u)
++#define BLINKING (GLOBALS + 83u * 4u)   /* just hurt: nothing hurts him now */
++
++#define OBJECTS HP1_AT(0x80078A18u)     /* list of what is in the level now */
++#define OBJECT_NEXT  0x0Cu
++#define OBJECT_NAME  0x20u
++#define OBJECT_X     0x34u
++#define OBJECT_Z     0x3Cu
++#define OBJECT_FRAME 0x13Cu         /* of its animation: one more every step */
++#define MAX_OBJECTS 600
++
++/* The script's own variable, just before the troll's name. */
++#define TROLL_STATE (-20)
++#define CAUGHT 8192u
++
++#define HIT_COUNTS 3u               /* by this frame of the jump it has */
++#define NEAR  2600.0                /* they touch at about 2390 */
++#define NUDGE 100.0
++#define RUN   409.0                 /* what he runs in a step */
++#define CLOSE 1200.0
++
++static uint32_t s_frame;
++
++static int in_ram(uint32_t address)
++{
++    return (address & 0x1FFFFFFFu) >= 0x10000u && (address & 0x1FFFFFFFu) < 0x1FFF00u;
++}
++
++static int named(uint32_t object, const char *name)
++{
++    const uint32_t at = psx_mod_read_word(object + OBJECT_NAME);
++    if (!in_ram(at)) return 0;
++    for (uint32_t i = 0;; i++) {
++        if (psx_mod_read_byte(at + i) != (uint8_t)name[i]) return 0;
++        if (!name[i]) return 1;
++    }
++}
++
++static void bring_closer(uint32_t troll)
++{
++    const uint32_t harry = psx_mod_read_word(PLAYER);
++    if (!in_ram(harry)) return;
++    const int32_t x = (int32_t)psx_mod_read_word(troll + OBJECT_X);
++    const int32_t z = (int32_t)psx_mod_read_word(troll + OBJECT_Z);
++    const double dx = (double)(int32_t)psx_mod_read_word(harry + OBJECT_X) - x;
++    const double dz = (double)(int32_t)psx_mod_read_word(harry + OBJECT_Z) - z;
++    const double distance = sqrt(dx * dx + dz * dz);
++    if (distance <= CLOSE) return;
++    const double part = (distance < NEAR ? NUDGE : RUN) / distance;
++    psx_mod_write_word(troll + OBJECT_X, (uint32_t)(x + (int32_t)(dx * part)));
++    psx_mod_write_word(troll + OBJECT_Z, (uint32_t)(z + (int32_t)(dz * part)));
++}
++
++static void each_vblank(void)
++{
++    if (!psx_mod_game_started() || psx_mod_read_byte(WORLD) != 4u ||
++        psx_mod_read_byte(PART) != 9u || psx_mod_read_byte(MODE) != 3u)
++        return;
++    uint32_t troll = psx_mod_read_word(OBJECTS);
++    for (int n = 0;; n++) {
++        if (n == MAX_OBJECTS || !in_ram(troll)) return;
++        if (named(troll, "SleepwalkingTroll")) break;
++        troll = psx_mod_read_word(troll + OBJECT_NEXT);
++    }
++    const uint32_t state = psx_mod_read_word(troll + OBJECT_NAME) + (uint32_t)TROLL_STATE;
++    if (psx_mod_read_word(state) != CAUGHT) return;
++    const uint32_t frame = psx_mod_read_word(troll + OBJECT_FRAME);
++    if (frame == s_frame) return;               /* the game has not gone on */
++    s_frame = frame;
++    if (frame < HIT_COUNTS || psx_mod_read_word(FAINTED) || psx_mod_read_word(BLINKING) ||
++        (int32_t)psx_mod_read_word(HEALTH) <= 0)
++        return;
++    bring_closer(troll);
++}
++
++PSX_MOD_CONSTRUCTOR(hp1_troll_catch_register)
++{
++    psx_mod_register_vblank_plugin("hp1.troll-catch", each_vblank);
++}
 diff --git a/src/hp1_widescreen.c b/src/hp1_widescreen.c
 new file mode 100644
-index 0000000..09d131d
+index 0000000..482a9fe
 --- /dev/null
 +++ b/src/hp1_widescreen.c
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,33 @@
 +/* 16:9 for HP1: selects the native-wide view. The per-site clip widening lives
 + * in game.toml ([widescreen.cull]). */
 +#include "mod_plugins.h"
++#include "hp1_disc.h"
++
++#define MODE HP1_AT(0x800775DCu)   /* what the game is showing; 3: play */
++enum { TITLE = 2, OPTIONS = 5, BOOKS = 6, LANGUAGES = 11, MATCHES = 12,
++       PLAY_OR_QUIDDITCH = 13 };
++
++/* The screens before the game proper are 4:3 pictures. The clouds behind most
++ * of them loop; the pitch behind the list of matches does not. */
++static int backdrop(void)
++{
++    if (!psx_mod_game_started()) return PSX_MOD_BACKDROP_NONE;
++    switch (psx_mod_read_byte(MODE)) {
++    case TITLE: case OPTIONS: case BOOKS: case LANGUAGES: case PLAY_OR_QUIDDITCH:
++        return PSX_MOD_BACKDROP_REPEAT;
++    case MATCHES:
++        return PSX_MOD_BACKDROP_STRETCH;
++    }
++    return PSX_MOD_BACKDROP_NONE;
++}
 +
 +static void activate(void)
 +{
 +    psx_mod_set_fixed_display_aspect(16, 9);
++    psx_mod_set_flat_backdrop_mode(backdrop);
 +}
 +
 +PSX_MOD_CONSTRUCTOR(hp1_widescreen_register)

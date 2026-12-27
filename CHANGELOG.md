@@ -1,5 +1,37 @@
 # Changes
 
+## v0.4.0
+
+To update, run `git pull`, then `tools/build-linux.sh` again as the first time. Your saves, quick saves,
+settings and achievements stay. If you changed lines in `game.toml`, change them again: the old file is
+kept as `game.toml.old`. For the sharper pictures and the movie, run `make-textures.py` again as well.
+
+- Three more European discs work: English, Dutch and Danish (SLES-03665), Spanish, Italian and Portuguese
+  (SLES-03663), and Swedish, Norwegian and Finnish (SLES-03664)
+- Sharper menus: letters, beans, cards, books and all other small pictures have smooth outlines instead of
+  steps. This needs no texture files
+- Sharper pictures: the title with its clouds, the save, options and play menus, the list of Quidditch
+  matches with the house shields, the story book, the loading screens, the legal notice and the Game Over picture.
+  They come in a new file, `hd-textures/MENUS.hdp`. To make it, run `make-textures.py` as before with
+  `--pictures` at the end (about an hour on 2 cores)
+- In 16:9 the clouds of the title and the menus and the list of Quidditch matches reach the edges of the screen
+- With more than 30 pictures a second, the health bolt, the counters, the Quidditch gauges, the black bars,
+  the ring in spell lessons and the round opening of a level move as smoothly as the rest
+- Lighter on the graphics card: in 16:9 each extra picture takes 34 to 44% less drawing work and copies less
+  than half as much, for smooth motion at high resolutions on more computers
+- Less graphics memory for smooth motion, 190 to 300 MB at 4K. On a card that is too small for the chosen
+  resolution, the resolution now steps down by itself until everything fits. Before, smooth motion was lost
+  without a word, or the window stayed black
+- The EA movie at the start is sharp and moves at 60 pictures a second. `make-textures.py` makes the file for it,
+  `hd-textures/EA.hdm`, in about two minutes, or alone with `--movies`
+- Lighter on the processor: waiting for the next picture is slept through, and the disc is only checked in
+  full when it changed, so the game starts a little sooner
+- Fix: with vibration on, the strong motor of the controller only ran some of the time. A quick save from an
+  older version keeps the old behaviour until you load a normal save
+- Fix: the sleepwalking troll could get stuck jumping in front of Harry, and only loading a save helped
+- The launcher says when a new version is out, on its first page and under **Extras**, **Updates**. This
+  begins with the version after this one
+
 ## v0.3.1
 
 A new name: *Harry Potter and the Sorcerer's Stone YOL Edition*, and *Harry Potter and the Philosopher's

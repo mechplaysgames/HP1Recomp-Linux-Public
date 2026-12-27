@@ -3,7 +3,7 @@
 ![The launcher: a candlelit vault with the Sorcerer's Stone](docs/launcher.jpg)
 
 YOL is short for Year of Linux. This is a native Linux build of *Harry Potter and the Sorcerer's Stone*
-(PS1, USA). From the European disc it makes *Harry Potter and the Philosopher's Stone YOL Edition*. The
+(PS1, USA). From a European disc it makes *Harry Potter and the Philosopher's Stone YOL Edition*. The
 game's own code was translated to C and compiled for x86-64 Linux, so there is no PS1 emulator to set up.
 It is a Linux build of [l0rd92/HP1Recomp](https://github.com/l0rd92/HP1Recomp), which targets Windows.
 
@@ -11,28 +11,31 @@ Added in this version: widescreen, a steady frame rate, smooth motion at 60 or 1
 a right-stick camera, Xbox button prompts, sharper textures, quick saves, achievements, and a launcher
 where you turn all of this on and off.
 
-**You need your own disc** (`.cue` and `.bin`), one of the two [below](#the-two-discs). This repository
+**You need your own disc** (`.cue` and `.bin`), one of the five [below](#the-discs). This repository
 has no game code, artwork or disc data in it, only the changes and the scripts that build the game from
 your disc. There is no ready-made download either, because the built game contains code translated from the disc.
 
 This is a fan project. It is not made, approved or supported by Warner Bros., Electronic Arts,
 Argonaut Games or Sony. The names belong to their owners.
 
-## The two discs
+## The discs
 
 | Disc | Number | Languages |
 |---|---|---|
 | Harry Potter and the Sorcerer's Stone (USA) | SLUS-01415 | English, French, Spanish |
 | Harry Potter and the Philosopher's Stone (Europe) | SLES-03662 | English, French, German |
+| Harry Potter and the Philosopher's Stone (Europe) | SLES-03663 | Spanish, Italian, Portuguese |
+| Harry Potter and the Philosopher's Stone (Scandinavia) | SLES-03664 | Swedish, Norwegian, Finnish |
+| Harry Potter and the Philosopher's Stone (Europe) | SLES-03665 | English, Dutch, Danish |
 
 The build recognises your disc, and you get the version that is on it, with its title and languages. The
-game it makes needs that disc. The other European discs, with other languages, don't work.
+game it makes needs that disc.
 
-With both discs, build each into a play folder of its own; the build refuses to mix them. Saves, quick
-saves and achievements don't carry over between the two versions.
+With more than one disc, build each into a play folder of its own; the build refuses to mix them. Saves,
+quick saves and achievements don't carry over between the versions.
 
-The European version was made for 50 Hz televisions: it runs a sixth slower and draws 25 pictures a second
-instead of 30. **Speed of the USA version**, in the launcher under **Game**, runs it at 60 Hz.
+The European versions were made for 50 Hz televisions: they run a sixth slower and draw 25 pictures a second
+instead of 30. **Speed of the USA version**, in the launcher under **Game**, runs them at 60 Hz.
 
 It is off by default. With it on, the game was measured at 30 steps a second, as in the USA; the movies and
 the music keep their own speed either way.
@@ -41,7 +44,7 @@ the music keep their own speed either way.
 
 On Ubuntu 24.04, install what the build needs:
 
-    sudo apt install git cmake ninja-build g++ python3 pkg-config libfreetype-dev \
+    sudo apt install git curl cmake ninja-build g++ python3 pkg-config libfreetype-dev \
       libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
       libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libdrm-dev libgbm-dev \
       libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev libusb-1.0-0-dev
@@ -56,18 +59,35 @@ translates the game's code from your disc, and puts everything in the play folde
 To use another folder, name it after the disc. It took about 5 minutes on 4 cores. Running it again updates
 that folder and keeps your saves and settings.
 
+### New versions
+
+When a new version is out, the launcher says so on its first page and under **Extras**, **Updates**, and
+opens the page that tells what is new. Then run `git pull` and `tools/build-linux.sh` again as the first time.
+To find out, the launcher asks GitHub for this project's list of versions when it opens, at most once an
+hour, and sends nothing else. It needs `curl` for that. If you delete `recomp.cfg` from the play folder, it
+never asks.
+
+A copy that gets finished updates, from its `updates/ready` folder or from an archive named in `recomp.cfg`,
+installs them there with one press and opens again. It can also install them by itself (off at first) and
+change back to the version before. Saves and settings are never part of an update, and a new version that
+doesn't start is changed back by `play.sh`. The first lines of `launcher/recomp-update.cpp` say how it works.
+
 ### Sharper textures
 
     python3 -m venv venv && venv/bin/pip install -r tools/requirements-textures.txt
     venv/bin/python tools/make-textures.py "/path/to/your/game.cue" HP1Recomp-Linux/hd-textures
 
-This enlarges the 12,422 textures on your disc (12,414 on the European one) with Real-ESRGAN and writes one
+This enlarges the 12,422 textures on your disc (12,413 to 12,425 on the European ones) with Real-ESRGAN and writes one
 file per level (about 780 MB in total). It uses the processor and takes hours; add `--gpu` to use the
 graphics card through Vulkan. You can stop it and start it again. `--levels T1L4M001` does one level (the
 library). Without these files the game keeps its original textures.
 
-All but 12 of the European disc's textures are on the USA disc too. If you have the files for one version,
-the other's take minutes instead of hours (about 5 on 4 cores). Name the folder with the finished ones:
+It also makes `EA.hdm` (25 MB), the movie at the start, in about 2 minutes, and `MENUS.hdp` (51 MB), with the
+pictures of the title, the menus, the story book, the loading screens and the legal notice, in about an hour on
+2 cores. `--movies` makes only the first, `--pictures` only the second.
+
+All but 12 to 24 of a European disc's textures are on the USA disc too. If you have the files for one version,
+another's take minutes instead of hours (about 5 on 4 cores). Name the folder with the finished ones:
 
     venv/bin/python tools/make-textures.py "/path/to/other/game.cue" Other-Folder/hd-textures \
       --reuse HP1Recomp-Linux/hd-textures
@@ -111,14 +131,14 @@ With several connected, the one you use counts, also when you switch it on durin
 - **Steady Frame Rate** is on by default. The original console slowed from 30 to 20 fps in busy
   scenes. This gives the emulated processor twice the headroom, so those scenes hold 30 fps at the
   normal game speed. Turn it off under **Game**.
-- **Speed of the USA version** (under **Game**, only in the European version) runs the game at 60 Hz
+- **Speed of the USA version** (under **Game**, only in the European versions) runs the game at 60 Hz
   instead of 50, a fifth faster than the European original. It is off by default.
 - **Pictures a second** (under **Picture**) is 30 by default, as on the original console (25 in the
   European version at 50 Hz). 60, 120 or
   **Match the screen** draw the scene again in between, with the camera, the characters, their
   animations and sparks partway to their next place. The game itself still runs its 30 steps a
-  second (or 25), so speed, jumps and the clock don't change. The gauges, button prompts and spell rings
-  still move once a step, and movies keep their own rate. It needs the OpenGL renderer and a
+  second (or 25), so speed, jumps and the clock don't change. The gauges, counters and black bars move
+  along; the title and menus still change once a step, and movies keep their own rate. It needs the OpenGL renderer and a
   faster computer. When there is no time for all the pictures, every second, third or fourth refresh of
   the screen gets one, so they stay evenly spaced, and the game keeps its speed. **Match the screen**
   looks most even: 120 pictures can't be spread evenly over a 144 Hz
@@ -138,6 +158,9 @@ With several connected, the one you use counts, also when you switch it on durin
 - **Attentive Puffskeins** (under **Game**) is off by default. The Puffskeins in the forest notice
   Harry from further away, 150% of the original distance unless you choose another, so they are
   easier to lead to the holes. They also sit down a little further from him.
+- **Sleepwalking Troll Fix** is on by default and has no switch in the launcher. In the original, the
+  sleepwalking troll can catch Harry without it counting, when he only just brushes him. Then he
+  jumps on the spot for good, and only loading a save helps. Now the catch counts there too.
 - **Quick Saves** is on by default. There is one quick save; the one before it is kept too, at the end
   of the F7 menu. A quick save is a copy of the running program's memory, so an update of the game's
   code can make it unusable. Save in the save books as well.
@@ -149,7 +172,8 @@ With several connected, the one you use counts, also when you switch it on durin
   loads.
 - **Sharper Textures** is on by default once you have made the texture files. Walls, floors,
   characters and objects in every level use versions with four times the detail, read from
-  `hd-textures/` (one file per level). It needs the OpenGL renderer (the default). Turn it off under
+  `hd-textures/` (one file per level), and so do the menus' and the story book's pictures. Letters and
+  small pictures get smooth outlines also without these files. It needs the OpenGL renderer (the default). Turn it off under
   **Picture**.
 - **Steadier 3D shapes** (PGXP, under **Extras**) is off by default. It stops walls and floors from
   wobbling and bending while the camera moves, by keeping the exact position of every corner that the
@@ -166,8 +190,9 @@ With several connected, the one you use counts, also when you switch it on durin
 - **Classic launcher** (under **Extras**) opens the plain launcher this one is built on, for the settings
   that have no place here. Starting with `HP1_CLASSIC_LAUNCHER=1` does the same.
 
-In widescreen, the title and save menus, loading pictures and the opening movie stay 4:3 because
-the original art has no more picture at the sides.
+In widescreen, the loading pictures and the opening movie stay 4:3 because the original art has no more
+picture at the sides. The clouds of the title and the menus go on to the edges, and the pitch behind the
+list of Quidditch matches is stretched to them.
 
 ## Status
 
@@ -184,6 +209,13 @@ Tested with simulated input, on a computer without a graphics card. Nobody has p
   Snare, the mine cart, the broom race, the chess and Quidditch start and react, but were not won.
 - Widescreen, right-stick camera, Xbox button prompts, smooth motion, sharper textures, quick saves and
   achievements. How even the smooth motion looks was not measured on a graphics card.
+
+That was the disc with English, French and German (SLES-03662). The other three were checked more briefly:
+
+- All nine language choices with their flags. A new game, saving and the start of the story in most of them.
+  The texts were not proofread.
+- All 54 levels open on each. Each was played for a few seconds, quick saved and loaded.
+- Widescreen, sharper menu pictures and the 60 Hz switch, up to the first scene.
 
 ### USA version
 

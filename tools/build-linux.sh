@@ -5,8 +5,8 @@
 # Usage: tools/build-linux.sh "/path/to/game.cue" [play-folder] [work-folder]
 #
 # The play folder (default: ./HP1Recomp-Linux) is what you run. Building into an
-# existing one updates it and keeps its saves, settings and texture packs. The USA
-# and the European version each need a play folder of their own.
+# existing one updates it and keeps its saves, settings and texture packs. Each
+# version of the game needs a play folder of its own.
 # The packages it needs are listed in README.md.
 set -euo pipefail
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -29,14 +29,14 @@ git -C psxrecomp apply "$HERE/patches/psxrecomp-linux.patch"
 git apply "$HERE/patches/hp1-linux.patch"
 rm -rf launcher disc.cmake
 cp -r "$ROOT/launcher" launcher
-# Which disc is it? For the European one this also moves the addresses.
+# Which disc is it? For a European one this also moves the addresses.
 MAIN=$(python3 "$HERE/select_disc.py" "$CUE" "$WORK")
 if [ -f "$OUT/game.toml" ] && [ "$(grep -m1 '^id = ' "$OUT/game.toml")" != "$(grep -m1 '^id = ' game.toml)" ]; then
-  echo "$OUT has the game's other version in it. Name another play folder for this disc." >&2
+  echo "$OUT has another version of the game in it. Name another play folder for this disc." >&2
   exit 1
 fi
 # The 60 Hz switch would only be in the way in the USA version.
-[ "$MAIN" = EURO1.GAM ] || rm -rf mods/preloaded/packages/hp1.enhancement.sixty-hz
+[ -f disc.cmake ] || rm -rf mods/preloaded/packages/hp1.enhancement.sixty-hz
 
 # Translate the game's code from the disc to C, then compile it.
 cmake -S psxrecomp/recompiler -B psxrecomp/recompiler/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -65,6 +65,19 @@ cp docs/assets/hp1recomp-icon.png "$ROOT/docs/launcher.jpg" "$OUT/docs/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$HERE/play.sh" "$OUT/play.sh"
 chmod +x "$OUT/play.sh"
+# The launcher looks for new versions with this program. recomp.cfg names the installed one
+# and the page it looks at; what else is in there stays.
+"${CXX:-g++}" -std=c++17 -O2 -s -o "$OUT/recomp-update.new" "$ROOT/launcher/recomp-update.cpp"
+mv -f "$OUT/recomp-update.new" "$OUT/recomp-update"
+VERSION=$(sed -n 's/^## v//p' "$ROOT/CHANGELOG.md" | head -n 1)
+if [ -f "$OUT/recomp.cfg" ]; then
+  sed -i "s/^version .*/version $VERSION/" "$OUT/recomp.cfg"
+else
+  ID=$(sed -n 's/^id = "\(.*\)"/\1/p' game.toml | head -n 1)
+  printf 'game hp1-%s\nversion %s\ngithub %s\n' "$ID" "$VERSION" mechplaysgames/HP1Recomp-Linux-Public > "$OUT/recomp.cfg"
+fi
+# This build replaced files, so the version kept from an earlier update no longer fits.
+rm -rf "$OUT/updates/previous"
 cp "$ROOT"/licenses/* psxrecomp/runtime/licenses/* "$OUT/licenses/"
 cp recomp-ui/LICENSE "$OUT/licenses/recomp-ui-LICENSE.txt"
 cp recomp-ui/src/third_party/imgui/LICENSE.txt "$OUT/licenses/Dear-ImGui-LICENSE.txt"
